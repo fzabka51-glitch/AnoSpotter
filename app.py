@@ -1,4 +1,4 @@
-  &quot;&quot;&quot;TerraScan privat v5 – weltweiter Satelliten-Anomalie-Scanner
+"""TerraScan privat v5 – weltweiter Satelliten-Anomalie-Scanner
 Sentinel-2 + Copernicus DEM + ESA WorldCover (kostenlos, Microsoft Planetary Computer),
 Ortssuche via OpenStreetMap Nominatim, Export XYZ/TXT/CSV/KML/GPX.&quot;&quot;&quot;
 import datetime as dt, json, math, os, re, urllib.parse, urllib.request, warnings
