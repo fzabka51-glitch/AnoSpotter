@@ -1,9 +1,21 @@
-&quot;&quot;&quot;TerraScan privat v5 – weltweiter Satelliten-Anomalie-Scanner
-Sentinel-2 + Copernicus DEM + ESA WorldCover (kostenlos, Microsoft Planetary Computer),
-Ortssuche via OpenStreetMap Nominatim, Export XYZ/TXT/CSV/KML/GPX.&quot;&quot;&quot;
-import datetime as dt, json, math, os, re, urllib.parse, urllib.request, warnings
-import contourpy, folium, numpy as np, pandas as pd, plotly.graph_objects as go, streamlit as st
-import planetary_computer as pc, pystac_client, rasterio
+import datetime as dt
+import json
+import math
+import os
+import re
+import urllib.parse
+import urllib.request
+import warnings
+
+import contourpy
+import folium
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import planetary_computer as pc
+import pystac_client
+import rasterio
+import streamlit as st
 from folium.plugins import MousePosition
 from matplotlib.colors import LinearSegmentedColormap
 from rasterio.enums import Resampling
@@ -13,807 +25,1033 @@ from rasterio.warp import transform as rio_transform
 from scipy import ndimage
 from scipy.interpolate import griddata
 from streamlit_folium import st_folium
-os.environ.update(GDAL_DISABLE_READDIR_ON_OPEN=&quot;EMPTY_DIR&quot;,
-GDAL_HTTP_MERGE_CONSECUTIVE_RANGES=&quot;YES&quot;)
-st.set_page_config(page_title=&quot;TerraScan privat&quot;, page_icon=&quot;��️&quot;, layout=&quot;wide&quot;)
-# ═════════════════════════════════════════════ Einstellungen (hier
-anpassbar)
+
+os.environ["GDAL_DISABLE_READDIR_ON_OPEN"] = "EMPTY_DIR"
+os.environ["GDAL_HTTP_MERGE_CONSECUTIVE_RANGES"] = "YES"
+st.set_page_config(page_title="TerraScan privat", page_icon="🛰️",
+                   layout="wide")
+
 PRESETS = {
-&quot;Schweiz – Augusta Raurica&quot;: dict(lat=47.5339, lon=7.7220, radius=400,
-profile=&quot;Vegetationsmerkmale&quot;,
-info=&quot;Kaiseraugst · 400 m · Vegetation&quot;),
-&quot;England – Stonehenge&quot;: dict(lat=51.1789, lon=-1.8262, radius=500,
-profile=&quot;Vegetationsmerkmale&quot;,
-info=&quot;Wiltshire · 500 m · Vegetation&quot;),
-&quot;Ägypten – Gizeh&quot;: dict(lat=29.9792, lon=31.1342, radius=800, profile=&quot;Mikrorelief&quot;,
-info=&quot;Kairo · 800 m · Mikrorelief&quot;),
-&quot;Peru – Nazca-Linien&quot;: dict(lat=-14.6920, lon=-75.1490, radius=600, profile=&quot;Mineralisch&quot;,
-info=&quot;Nazca · 600 m · Mineralisch&quot;),
-&quot;Türkei – Kappadokien&quot;: dict(lat=38.6435, lon=34.8285, radius=350, profile=&quot;Mischstruktur&quot;,
-info=&quot;Nevşehir · 350 m · Mischstruktur&quot;),
+    "Schweiz - Augusta Raurica": (47.5339, 7.7220, 400,
+                                  "Vegetationsmerkmale"),
+    "England - Stonehenge": (51.1789, -1.8262, 500,
+                             "Vegetationsmerkmale"),
+    "Ägypten - Gizeh": (29.9792, 31.1342, 800, "Mikrorelief"),
+    "Peru - Nazca-Linien": (-14.6920, -75.1490, 600, "Mineralisch"),
+    "Türkei - Kappadokien": (38.6435, 34.8285, 350, "Mischstruktur"),
 }
 PALETTES = {
-&quot;Satellitenradar&quot;: [&quot;#00c853&quot;, &quot;#00b0ff&quot;, &quot;#1a237e&quot;, &quot;#0b0b0b&quot;, &quot;#b71c1c&quot;, &quot;#ff6d00&quot;,
-&quot;#ffd54f&quot;, &quot;#fff8e1&quot;],
-&quot;Yilmaz Spektrum&quot;: [&quot;#69f0ae&quot;, &quot;#40c4ff&quot;, &quot;#7c4dff&quot;, &quot;#e040fb&quot;, &quot;#ff4081&quot;, &quot;#ffd740&quot;],
-&quot;Geologischer Hügel&quot;: [&quot;#424242&quot;, &quot;#8d6e63&quot;, &quot;#ff8f00&quot;, &quot;#c0ca33&quot;, &quot;#43a047&quot;, &quot;#1e88e5&quot;],
-&quot;Surfer Classic&quot;: [&quot;#0d47a1&quot;, &quot;#2196f3&quot;, &quot;#00e5ff&quot;, &quot;#76ff03&quot;, &quot;#ffeb3b&quot;, &quot;#ff9800&quot;, &quot;#f44336&quot;,
-&quot;#ff80ab&quot;],
-
-&quot;Wärme&quot;: [&quot;#000004&quot;, &quot;#420a68&quot;, &quot;#932667&quot;, &quot;#dd513a&quot;, &quot;#fca50a&quot;, &quot;#fcffa4&quot;],
-&quot;Topografisch&quot;: [&quot;#006064&quot;, &quot;#4db6ac&quot;, &quot;#f5f5dc&quot;, &quot;#d7b98e&quot;, &quot;#8d6e63&quot;, &quot;#ffffff&quot;],
-&quot;Scientific (Viridis)&quot;: [&quot;#440154&quot;, &quot;#3b528b&quot;, &quot;#21918c&quot;, &quot;#5ec962&quot;, &quot;#fde725&quot;],
+    "Satellitenradar": ["#00c853", "#00b0ff", "#1a237e", "#0b0b0b",
+                        "#b71c1c", "#ff6d00", "#ffd54f", "#fff8e1"],
+    "Yilmaz Spektrum": ["#69f0ae", "#40c4ff", "#7c4dff", "#e040fb",
+                        "#ff4081", "#ffd740"],
+    "Geologischer Hügel": ["#424242", "#8d6e63", "#ff8f00", "#c0ca33",
+                           "#43a047", "#1e88e5"],
+    "Surfer Classic": ["#0d47a1", "#2196f3", "#00e5ff", "#76ff03",
+                       "#ffeb3b", "#ff9800", "#f44336", "#ff80ab"],
+    "Wärme": ["#000004", "#420a68", "#932667", "#dd513a", "#fca50a",
+              "#fcffa4"],
+    "Topografisch": ["#006064", "#4db6ac", "#f5f5dc", "#d7b98e",
+                     "#8d6e63", "#ffffff"],
+    "Viridis": ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"],
 }
-PROFILES = [&quot;Mischstruktur&quot;, &quot;Vegetationsmerkmale&quot;, &quot;Bodenfeuchte&quot;, &quot;Mineralisch&quot;,
-&quot;Mikrorelief&quot;]
-CRS_OPTS = [&quot;WGS84 (Lon/Lat)&quot;, &quot;LV95 (Schweiz, EPSG:2056)&quot;, &quot;UTM (automatisch)&quot;]
-MASK_CLASSES = [50, 80] # ESA WorldCover: 50 = Siedlung/bebaut, 80 = Wasser
-MASK_BUFFER_PX = 2 # Rand um Siedlung/Wasser (Pixel à ~10 m)
-STAC = &quot;https://planetarycomputer.microsoft.com/api/stac/v1&quot;
-NOMINATIM = &quot;https://nominatim.openstreetmap.org/search&quot;
-BANDS = [&quot;B02&quot;, &quot;B03&quot;, &quot;B04&quot;, &quot;B08&quot;, &quot;B11&quot;, &quot;B12&quot;]
+PROFILES = ["Mischstruktur", "Vegetationsmerkmale", "Bodenfeuchte",
+            "Mineralisch", "Mikrorelief"]
+CRS_OPTS = ["WGS84 (Lon/Lat)", "LV95 (Schweiz, EPSG:2056)",
+            "UTM (automatisch)"]
+MASK_CLASSES = [50, 80]
+MASK_BUFFER = 2
+STAC = "https://planetarycomputer.microsoft.com/api/stac/v1"
+NOMI = "https://nominatim.openstreetmap.org/search"
+BANDS = ["B02", "B03", "B04", "B08", "B11", "B12"]
 EPS = 1e-6
-ESRI =
-(&quot;https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}&quot;,
-&quot;Tiles © Esri&quot;)
-BASEMAPS = {
-&quot;Hybrid&quot;: [ESRI, (&quot;https://server.arcgisonline.com/ArcGIS/rest/services/Reference/&quot;
-&quot;World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}&quot;, &quot;Esri Labels&quot;)],
-&quot;Satellit&quot;: [ESRI],
-&quot;Terrain&quot;: [(&quot;https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png&quot;, &quot;© OpenTopoMap&quot;)],
-&quot;Strasse&quot;: [(&quot;https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png&quot;, &quot;© OpenStreetMap&quot;)],
-}
-# ═════════════════════════════════════════════ Ortssuche &amp;
-Koordinaten
-def parse_coords(t):
-&quot;&quot;&quot;&#39;38.6435, 34.8285&#39; oder 38°38&#39;36.6&quot;N 34°49&#39;42.6&quot;E -&gt; (lat, lon).&quot;&quot;&quot;
-t = (t or &quot;&quot;).strip()
-if &quot;°&quot; in t:
-p = re.findall(r&quot;&quot;&quot;(\d+(?:[.,]\d+)?)\s*°\s*(?:(\d+(?:[.,]\d+)?)\s*[&#39;′]\s*)?&quot;&quot;&quot;
-r&quot;&quot;&quot;(?:(\d+(?:[.,]\d+)?)\s*(?:&quot;|″|&#39;&#39;)\s*)?([NSEOW])?&quot;&quot;&quot;, t, re.I)
-if len(p) &lt; 2:
-return None
-f = lambda s: float((s or &quot;0&quot;).replace(&quot;,&quot;, &quot;.&quot;))
-lat, lon = [(f(d) + f(m) / 60 + f(s) / 3600) * (-1 if h.upper() in (&quot;S&quot;, &quot;W&quot;) else 1)
-for d, m, s, h in p[:2]]
-else:
-if re.search(r&quot;[A-Za-zÄÖÜäöüß]&quot;, t):
-return None
-n = re.findall(r&quot;[-+]?\d+(?:\.\d+)?&quot;, t)
-if len(n) &lt; 2:
-return None
-lat, lon = float(n[0]), float(n[1])
+AG = "https://server.arcgisonline.com/ArcGIS/rest/services/"
+ESRI = (AG + "World_Imagery/MapServer/tile/{z}/{y}/{x}", "Tiles © Esri")
+LBL = (AG + "Reference/World_Boundaries_and_Places/MapServer/tile/"
+       "{z}/{y}/{x}", "Esri Labels")
+TOPO = ("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+        "© OpenTopoMap")
+OSM = ("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+       "© OpenStreetMap")
+BASEMAPS = {"Hybrid": [ESRI, LBL], "Satellit": [ESRI],
+            "Terrain": [TOPO], "Strasse": [OSM]}
 
-return (lat, lon) if -90 &lt;= lat &lt;= 90 and -180 &lt;= lon &lt;= 180 else None
+
+def parse_coords(t):
+    t = (t or "").strip().replace(",", ".")
+    if "°" in t:
+        vals = []
+        for part in re.split(r"(?<=[NSEOWnseow])\s*", t):
+            n = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", part)]
+            if not n:
+                continue
+            v = n[0]
+            if len(n) > 1:
+                v += n[1] / 60
+            if len(n) > 2:
+                v += n[2] / 3600
+            if re.search(r"[SWsw]", part):
+                v = -v
+            vals.append(v)
+        if len(vals) < 2:
+            return None
+        lat, lon = vals[0], vals[1]
+    else:
+        if re.search(r"[A-Za-zÄÖÜäöü]", t):
+            return None
+        n = re.findall(r"[-+]?\d+(?:\.\d+)?", t)
+        if len(n) < 2:
+            return None
+        lat, lon = float(n[0]), float(n[1])
+    if -90 <= lat <= 90 and -180 <= lon <= 180:
+        return lat, lon
+    return None
+
 
 @st.cache_data(show_spinner=False, ttl=86400, max_entries=200)
 def geocode(query):
-url = NOMINATIM + &quot;?&quot; + urllib.parse.urlencode(
-{&quot;q&quot;: query, &quot;format&quot;: &quot;jsonv2&quot;, &quot;limit&quot;: 6, &quot;accept-language&quot;: &quot;de&quot;})
-req = urllib.request.Request(url, headers={&quot;User-Agent&quot;: &quot;TerraScan-privat/1.0 (private
-Streamlit-App)&quot;})
-with urllib.request.urlopen(req, timeout=10) as r:
-data = json.load(r)
-hits = []
-for d in data:
-s, n, w, e = map(float, d.get(&quot;boundingbox&quot;, [0, 0, 0, 0]))
-span = max(abs(n - s), abs(e - w), 1e-4)
-zoom = int(np.clip(math.log2(360 / span) + 1, 3, 17))
-hits.append((d[&quot;display_name&quot;], float(d[&quot;lat&quot;]), float(d[&quot;lon&quot;]), zoom))
-return hits
-# ═════════════════════════════════════════════ Daten laden
+    qs = urllib.parse.urlencode({"q": query, "format": "jsonv2",
+                                 "limit": 6, "accept-language": "de"})
+    req = urllib.request.Request(
+        NOMI + "?" + qs,
+        headers={"User-Agent": "TerraScan-privat/1.0 (Streamlit)"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        data = json.load(r)
+    hits = []
+    for d in data:
+        s, n, w, e = map(float, d.get("boundingbox", [0, 0, 0, 0]))
+        span = max(abs(n - s), abs(e - w), 1e-4)
+        zoom = int(np.clip(math.log2(360 / span) + 1, 3, 17))
+        hits.append((d["display_name"], float(d["lat"]),
+                     float(d["lon"]), zoom))
+    return hits
+
+
 def read_window(href, bbox, n, rs=Resampling.bilinear):
-with rasterio.open(href) as src:
-nd = src.nodata if src.nodata is not None else 0
-with WarpedVRT(src, crs=&quot;EPSG:4326&quot;, transform=from_bounds(*bbox, n, n), width=n,
-height=n, resampling=rs, src_nodata=nd, nodata=nd) as v:
-a = v.read(1).astype(&quot;float32&quot;)
-a[a == nd] = np.nan
-return a
+    tf = from_bounds(*bbox, n, n)
+    with rasterio.open(href) as src:
+        nd = src.nodata if src.nodata is not None else 0
+        with WarpedVRT(src, crs="EPSG:4326", transform=tf, width=n,
+                       height=n, resampling=rs, src_nodata=nd,
+                       nodata=nd) as v:
+            a = v.read(1).astype("float32")
+    a[a == nd] = np.nan
+    return a
+
+
+def item_year(it):
+    d = it.properties.get("start_datetime") or it.datetime or ""
+    return str(d)[:4]
+
 
 def load_worldcover(cat, bbox, n):
-&quot;&quot;&quot;ESA WorldCover (neueste Version) – None, falls nicht verfügbar.&quot;&quot;&quot;
-try:
-items = list(cat.search(collections=[&quot;esa-worldcover&quot;], bbox=bbox).items())
-if not items:
-return None
-year = lambda it: str(it.properties.get(&quot;start_datetime&quot;) or it.datetime or &quot;&quot;)[:4]
-newest = max(year(it) for it in items)
-wc = np.full((n, n), np.nan, &quot;float32&quot;)
-for it in items:
-if year(it) == newest:
-wc = np.where(np.isnan(wc), read_window(it.assets[&quot;map&quot;].href, bbox, n,
-Resampling.nearest), wc)
-return None if np.isnan(wc).all() else wc
+    try:
+        items = list(cat.search(collections=["esa-worldcover"],
+                                bbox=bbox).items())
+        if not items:
+            return None
+        newest = max(item_year(it) for it in items)
+        wc = np.full((n, n), np.nan, "float32")
+        for it in items:
+            if item_year(it) == newest:
+                a = read_window(it.assets["map"].href, bbox, n,
+                                Resampling.nearest)
+                wc = np.where(np.isnan(wc), a, wc)
+        if np.isnan(wc).all():
+            return None
+        return wc
+    except Exception:
+        return None
 
-except Exception:
-return None
 
 @st.cache_data(show_spinner=False, ttl=86400, max_entries=20)
 def load_satellite(lat, lon, radius, start, end, max_cloud, n_scenes):
-dlat = radius / 111_320
-dlon = dlat / max(math.cos(math.radians(lat)), 0.01)
-bbox = (lon - dlon, lat - dlat, lon + dlon, lat + dlat)
-n = int(np.clip(round(radius / 5), 64, 1000))
-cat = pystac_client.Client.open(STAC, modifier=pc.sign_inplace)
-items = sorted(cat.search(collections=[&quot;sentinel-2-l2a&quot;], bbox=bbox, datetime=f&quot;{start}/{end}&quot;,
-query={&quot;eo:cloud_cover&quot;: {&quot;lt&quot;: max_cloud}}, max_items=60).items(),
-key=lambda i: i.properties.get(&quot;eo:cloud_cover&quot;, 100))[:n_scenes]
-if not items:
-raise ValueError(&quot;Keine Szenen gefunden – Zeitraum vergrössern oder Wolkenlimit
-erhöhen &quot;
-&quot;(Heatmap → Satellitendaten).&quot;)
-stack, scenes = {b: [] for b in BANDS}, []
-for it in items:
-scl = read_window(it.assets[&quot;SCL&quot;].href, bbox, n, Resampling.nearest)
-bad = np.isin(np.nan_to_num(scl), [0, 1, 3, 8, 9, 10])
-try:
-off = 1000 if float(it.properties.get(&quot;s2:processing_baseline&quot;, 0)) &gt;= 4 else 0
-except ValueError:
-off = 0
-for b in BANDS:
-a = (read_window(it.assets[b].href, bbox, n) - off) / 10000
-a[bad] = np.nan
-stack[b].append(a)
-scenes.append({&quot;Datum&quot;: str(it.datetime.date()), &quot;Wolken %&quot;:
-round(it.properties[&quot;eo:cloud_cover&quot;], 1)})
-with warnings.catch_warnings():
-warnings.simplefilter(&quot;ignore&quot;)
-bands = {b: np.nanmedian(np.stack(v), axis=0) for b, v in stack.items()}
-if np.isnan(bands[&quot;B04&quot;]).all():
-raise ValueError(&quot;Alle Pixel bewölkt – Zeitraum vergrössern oder Wolkenlimit erhöhen.&quot;)
-dem = np.full((n, n), np.nan, &quot;float32&quot;)
-for it in cat.search(collections=[&quot;cop-dem-glo-30&quot;], bbox=bbox).items():
-dem = np.where(np.isnan(dem), read_window(it.assets[&quot;data&quot;].href, bbox, n), dem)
-wc = load_worldcover(cat, bbox, n)
-return bands, (None if np.isnan(dem).all() else dem), wc, scenes, bbox
-# ═════════════════════════════════════════════ Analyse
+    dlat = radius / 111320
+    dlon = dlat / max(math.cos(math.radians(lat)), 0.01)
+    bbox = (lon - dlon, lat - dlat, lon + dlon, lat + dlat)
+    n = int(np.clip(round(radius / 5), 64, 1000))
+    cat = pystac_client.Client.open(STAC, modifier=pc.sign_inplace)
+    search = cat.search(collections=["sentinel-2-l2a"], bbox=bbox,
+                        datetime=start + "/" + end, max_items=60,
+                        query={"eo:cloud_cover": {"lt": max_cloud}})
+    items = sorted(search.items(),
+                   key=lambda i: i.properties.get("eo:cloud_cover", 100))
+    items = items[:n_scenes]
+    if not items:
+        raise ValueError("Keine Szenen gefunden. Zeitraum vergrössern "
+                         "oder Wolkenlimit erhöhen.")
+    stack = {b: [] for b in BANDS}
+    scenes = []
+    for it in items:
+        scl = read_window(it.assets["SCL"].href, bbox, n,
+                          Resampling.nearest)
+        bad = np.isin(np.nan_to_num(scl), [0, 1, 3, 8, 9, 10])
+        try:
+            base = float(it.properties.get("s2:processing_baseline", 0))
+        except ValueError:
+            base = 0
+        off = 1000 if base >= 4 else 0
+        for b in BANDS:
+            a = (read_window(it.assets[b].href, bbox, n) - off) / 10000
+            a[bad] = np.nan
+            stack[b].append(a)
+        cc = round(it.properties.get("eo:cloud_cover", 0), 1)
+        scenes.append({"Datum": str(it.datetime.date()), "Wolken %": cc})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        bands = {b: np.nanmedian(np.stack(v), axis=0)
+                 for b, v in stack.items()}
+    if np.isnan(bands["B04"]).all():
+        raise ValueError("Alle Pixel bewölkt. Zeitraum vergrössern "
+                         "oder Wolkenlimit erhöhen.")
+    dem = np.full((n, n), np.nan, "float32")
+    for it in cat.search(collections=["cop-dem-glo-30"],
+                         bbox=bbox).items():
+        a = read_window(it.assets["data"].href, bbox, n)
+        dem = np.where(np.isnan(dem), a, dem)
+    if np.isnan(dem).all():
+        dem = None
+    wc = load_worldcover(cat, bbox, n)
+    return bands, dem, wc, scenes, bbox
+
 
 def robust_z(x):
-med = np.nanmedian(x)
-mad = np.nanmedian(np.abs(x - med)) * 1.4826
-return (x - med) / (mad if np.isfinite(mad) and mad &gt; EPS else np.nanstd(x) + EPS)
+    med = np.nanmedian(x)
+    mad = np.nanmedian(np.abs(x - med)) * 1.4826
+    if not np.isfinite(mad) or mad <= EPS:
+        mad = np.nanstd(x) + EPS
+    return (x - med) / mad
+
 
 def anomaly(x, sigma):
-m = np.isnan(x)
-f = np.where(m, np.nanmedian(x), x)
-hp = ndimage.gaussian_filter(f - ndimage.gaussian_filter(f, sigma), 0.8)
-hp[m] = np.nan
-return robust_z(hp)
+    m = np.isnan(x)
+    f = np.where(m, np.nanmedian(x), x)
+    hp = f - ndimage.gaussian_filter(f, sigma)
+    hp = ndimage.gaussian_filter(hp, 0.8)
+    hp[m] = np.nan
+    return robust_z(hp)
+
 
 def compute_index(b, dem, profile, pixel_m, feature_m):
-s = max(feature_m / pixel_m, 1.5)
-ndvi = (b[&quot;B08&quot;] - b[&quot;B04&quot;]) / (b[&quot;B08&quot;] + b[&quot;B04&quot;] + EPS)
-ndmi = (b[&quot;B08&quot;] - b[&quot;B11&quot;]) / (b[&quot;B08&quot;] + b[&quot;B11&quot;] + EPS)
-iron, clay = b[&quot;B04&quot;] / (b[&quot;B02&quot;] + EPS), b[&quot;B11&quot;] / (b[&quot;B12&quot;] + EPS)
-with warnings.catch_warnings():
-warnings.simplefilter(&quot;ignore&quot;)
-if profile == &quot;Mischstruktur&quot;:
-parts = [np.abs(anomaly(v, s)) for v in [ndvi, ndmi, iron, clay] + ([dem] if dem is not None
-else [])]
-z = robust_z(np.nanmean(np.stack(parts), axis=0))
-elif profile == &quot;Vegetationsmerkmale&quot;:
-z = -anomaly(ndvi, s)
-elif profile == &quot;Bodenfeuchte&quot;:
-z = anomaly(ndmi, s)
-elif profile == &quot;Mineralisch&quot;:
-z = robust_z(anomaly(iron, s) + anomaly(clay, s))
-else:
-if dem is None:
-raise ValueError(&quot;Kein Höhenmodell für diese Region verfügbar – anderes Profil
-wählen.&quot;)
-z = np.abs(anomaly(dem, s))
-return 50 + 25 * z # 100 ≙ 2σ Abweichung
+    s = max(feature_m / pixel_m, 1.5)
+    ndvi = (b["B08"] - b["B04"]) / (b["B08"] + b["B04"] + EPS)
+    ndmi = (b["B08"] - b["B11"]) / (b["B08"] + b["B11"] + EPS)
+    iron = b["B04"] / (b["B02"] + EPS)
+    clay = b["B11"] / (b["B12"] + EPS)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if profile == "Mischstruktur":
+            layers = [ndvi, ndmi, iron, clay]
+            if dem is not None:
+                layers.append(dem)
+            parts = [np.abs(anomaly(v, s)) for v in layers]
+            z = robust_z(np.nanmean(np.stack(parts), axis=0))
+        elif profile == "Vegetationsmerkmale":
+            z = -anomaly(ndvi, s)
+        elif profile == "Bodenfeuchte":
+            z = anomaly(ndmi, s)
+        elif profile == "Mineralisch":
+            z = robust_z(anomaly(iron, s) + anomaly(clay, s))
+        else:
+            if dem is None:
+                raise ValueError("Kein Höhenmodell verfügbar. "
+                                 "Anderes Profil wählen.")
+            z = np.abs(anomaly(dem, s))
+    return 50 + 25 * z
+
 
 def build_mask(wc):
-m = np.isin(np.nan_to_num(wc), MASK_CLASSES)
-return ndimage.binary_dilation(m, iterations=MASK_BUFFER_PX) if MASK_BUFFER_PX
-and m.any() else m
+    m = np.isin(np.nan_to_num(wc), MASK_CLASSES)
+    if MASK_BUFFER and m.any():
+        m = ndimage.binary_dilation(m, iterations=MASK_BUFFER)
+    return m
+
 
 def resample(a, res):
-if a is None:
-return None
-m = np.isnan(a)
-f = np.where(m, np.nanmedian(a) if (~m).any() else 0, a)
-zf = (res / a.shape[0], res / a.shape[1])
-out = ndimage.zoom(f, zf, order=1)[:res, :res]
-if m.any():
-out[ndimage.zoom(m.astype(&quot;float32&quot;), zf, order=0)[:res, :res] &gt; .5] = np.nan
-return out.astype(&quot;float32&quot;)
+    if a is None:
+        return None
+    m = np.isnan(a)
+    fill = np.nanmedian(a) if (~m).any() else 0
+    f = np.where(m, fill, a)
+    zf = (res / a.shape[0], res / a.shape[1])
+    out = ndimage.zoom(f, zf, order=1)[:res, :res]
+    if m.any():
+        mm = ndimage.zoom(m.astype("float32"), zf, order=0)
+        out[mm[:res, :res] > 0.5] = np.nan
+    return out.astype("float32")
+
 
 def detect_objects(G, D, bbox, thr, min_px=3, max_n=40):
-mask = np.nan_to_num(G, nan=-1e9) &gt;= thr
-lab, n = ndimage.label(mask)
-W, S, E, N = bbox
-h, w = G.shape
-px_m2 = ((E - W) * 111_320 * math.cos(math.radians((S + N) / 2)) / w) * ((N - S) * 111_320 /
-h)
-rows = []
-if n:
-ids = np.arange(1, n + 1)
-for p, s, (r, c) in zip(ndimage.maximum(G, lab, ids), ndimage.sum(mask, lab, ids),
-ndimage.maximum_position(G, lab, ids)):
-if s &gt;= min_px:
-la, lo = N - (r + .5) / h * (N - S), W + (c + .5) / w * (E - W)
-hgt = float(D[r, c]) if D is not None and np.isfinite(D[r, c]) else np.nan
-rows.append([round(la, 6), round(lo, 6), round(hgt, 1), round(float(p), 1),
-round((p - 50) / 25, 2), int(s * px_m2),
-f&quot;https://www.google.com/maps?q={la:.6f},{lo:.6f}&quot;])
-df = pd.DataFrame(rows, columns=[&quot;Lat&quot;, &quot;Lon&quot;, &quot;Höhe m&quot;, &quot;Index&quot;, &quot;Stärke σ&quot;, &quot;Fläche m²&quot;,
-&quot;Maps&quot;])
-df = df.sort_values(&quot;Index&quot;, ascending=False).head(max_n).reset_index(drop=True)
-df.insert(0, &quot;ID&quot;, [f&quot;A-{i:02d}&quot; for i in range(1, len(df) + 1)])
-return df
+    mask = np.nan_to_num(G, nan=-1e9) >= thr
+    lab, n = ndimage.label(mask)
+    W, S, E, N = bbox
+    h, w = G.shape
+    kx = (E - W) * 111320 * math.cos(math.radians((S + N) / 2)) / w
+    ky = (N - S) * 111320 / h
+    rows = []
+    if n:
+        ids = np.arange(1, n + 1)
+        peaks = ndimage.maximum(G, lab, ids)
+        sizes = ndimage.sum(mask, lab, ids)
+        pos = ndimage.maximum_position(G, lab, ids)
+        for p, s, (r, c) in zip(peaks, sizes, pos):
+            if s < min_px:
+                continue
+            la = N - (r + 0.5) / h * (N - S)
+            lo = W + (c + 0.5) / w * (E - W)
+            hg = np.nan
+            if D is not None and np.isfinite(D[r, c]):
+                hg = float(D[r, c])
+            url = "https://www.google.com/maps?q=%.6f,%.6f" % (la, lo)
+            rows.append([round(la, 6), round(lo, 6), round(hg, 1),
+                         round(float(p), 1), round((p - 50) / 25, 2),
+                         int(s * kx * ky), url])
+    cols = ["Lat", "Lon", "Höhe m", "Index", "Stärke σ", "Fläche m²",
+            "Maps"]
+    df = pd.DataFrame(rows, columns=cols)
+    df = df.sort_values("Index", ascending=False).head(max_n)
+    df = df.reset_index(drop=True)
+    df.insert(0, "ID", ["A-%02d" % (i + 1) for i in range(len(df))])
+    return df
+
 
 def grid_points(df, n=250):
-c = {k.lower().strip(): k for k in df.columns}
-def col(*names):
-for x in names:
-if x in c:
-return pd.to_numeric(df[c[x]], errors=&quot;coerce&quot;).to_numpy()
+    cols = {str(k).lower().strip(): k for k in df.columns}
 
-raise ValueError(f&quot;Spalte fehlt: {names[0]}&quot;)
-lat, lon, val = col(&quot;lat&quot;, &quot;latitude&quot;, &quot;y&quot;), col(&quot;lon&quot;, &quot;lng&quot;, &quot;longitude&quot;, &quot;x&quot;), col(&quot;value&quot;, &quot;wert&quot;, &quot;z&quot;)
-ok = np.isfinite(lat) &amp; np.isfinite(lon) &amp; np.isfinite(val)
-lat, lon, val = lat[ok], lon[ok], val[ok]
-if len(val) &lt; 4:
-raise ValueError(&quot;Mindestens 4 gültige Punkte nötig.&quot;)
-pl, po = max(np.ptp(lat) * .05, 1e-4), max(np.ptp(lon) * .05, 1e-4)
-bbox = (lon.min() - po, lat.min() - pl, lon.max() + po, lat.max() + pl)
-X, Y = np.meshgrid(np.linspace(bbox[0], bbox[2], n), np.linspace(bbox[3], bbox[1], n))
-return griddata((lon, lat), val, (X, Y), method=&quot;cubic&quot;).astype(&quot;float32&quot;), bbox
+    def col(*names):
+        for x in names:
+            if x in cols:
+                v = pd.to_numeric(df[cols[x]], errors="coerce")
+                return v.to_numpy(float)
+        raise ValueError("Spalte fehlt: " + names[0])
+
+    lat = col("lat", "latitude", "y")
+    lon = col("lon", "lng", "longitude", "x")
+    val = col("value", "wert", "z")
+    ok = np.isfinite(lat) & np.isfinite(lon) & np.isfinite(val)
+    lat, lon, val = lat[ok], lon[ok], val[ok]
+    if len(val) < 4:
+        raise ValueError("Mindestens 4 gültige Punkte nötig.")
+    pl = max(np.ptp(lat) * 0.05, 1e-4)
+    po = max(np.ptp(lon) * 0.05, 1e-4)
+    bbox = (lon.min() - po, lat.min() - pl, lon.max() + po,
+            lat.max() + pl)
+    X, Y = np.meshgrid(np.linspace(bbox[0], bbox[2], n),
+                       np.linspace(bbox[3], bbox[1], n))
+    g = griddata((lon, lat), val, (X, Y), method="cubic")
+    return g.astype("float32"), bbox
+
 
 def contour_lines(G, bbox, levels):
-W, S, E, N = bbox
-h, w = G.shape
-gen = contourpy.contour_generator(np.linspace(W, E, w), np.linspace(S, N, h),
-np.ma.masked_invalid(G[::-1]), line_type=&quot;Separate&quot;)
-return [(lv, seg) for lv in levels for seg in gen.lines(lv) if len(seg) &gt; 3]
-# ═════════════════════════════════════════════ Bilder &amp; Farben
+    W, S, E, N = bbox
+    h, w = G.shape
+    gen = contourpy.contour_generator(
+        np.linspace(W, E, w), np.linspace(S, N, h),
+        np.ma.masked_invalid(G[::-1]), line_type="Separate")
+    out = []
+    for lv in levels:
+        for seg in gen.lines(lv):
+            if len(seg) > 3:
+                out.append((lv, seg))
+    return out
+
+
 def cmap(name):
-return LinearSegmentedColormap.from_list(name, PALETTES[name])
+    return LinearSegmentedColormap.from_list(name, PALETTES[name])
+
 
 def pal_rgb(name, k=11):
-return [f&quot;rgb({int(r*255)},{int(g*255)},{int(b*255)})&quot; for r, g, b, _ in cmap(name)(np.linspace(0,
-1, k))]
+    cols = cmap(name)(np.linspace(0, 1, k))
+    return ["rgb(%d,%d,%d)" % (r * 255, g * 255, b * 255)
+            for r, g, b, _ in cols]
+
 
 def gradient_html(name, h=10):
-stops = &quot;,&quot;.join(f&quot;{c} {i*10}%&quot; for i, c in enumerate(pal_rgb(name)))
-return f&quot;&lt;div style=&#39;height:{h}px;border-radius:5px;background:linear-
-gradient(90deg,{stops})&#39;&gt;&lt;/div&gt;&quot;
+    stops = ",".join("%s %d%%" % (c, i * 10)
+                     for i, c in enumerate(pal_rgb(name)))
+    return ("<div style='height:%dpx;border-radius:5px;"
+            "background:linear-gradient(90deg,%s)'></div>") % (h, stops)
+
 
 def sat_image(b, kind):
-&quot;&quot;&quot;Sentinel-2-Bild als RGBA: Echtfarben (B4/B3/B2) oder Falschfarben (B8/B4/B3).&quot;&quot;&quot;
-arr = [b[k] for k in ((&quot;B04&quot;, &quot;B03&quot;, &quot;B02&quot;) if kind == &quot;Echtfarben&quot; else (&quot;B08&quot;, &quot;B04&quot;, &quot;B03&quot;))]
-if kind == &quot;Echtfarben&quot;:
-lims = [tuple(np.nanpercentile(np.stack(arr), [2, 98]))] * 3
-else:
-lims = [tuple(np.nanpercentile(a, [2, 98])) for a in arr]
-rgb = np.dstack([np.clip((a - lo_) / (hi_ - lo_ + EPS), 0, 1) for a, (lo_, hi_) in zip(arr, lims)])
-alpha = np.isfinite(rgb).all(axis=2).astype(float)
+    if kind == "Echtfarben":
+        arr = [b["B04"], b["B03"], b["B02"]]
+        lim = tuple(np.nanpercentile(np.stack(arr), [2, 98]))
+        lims = [lim, lim, lim]
+    else:
+        arr = [b["B08"], b["B04"], b["B03"]]
+        lims = [tuple(np.nanpercentile(a, [2, 98])) for a in arr]
+    chans = [np.clip((a - l0) / (l1 - l0 + EPS), 0, 1)
+             for a, (l0, l1) in zip(arr, lims)]
+    rgb = np.dstack(chans)
+    alpha = np.isfinite(rgb).all(axis=2).astype(float)
+    rgba = np.dstack([np.nan_to_num(rgb) ** 0.85, alpha])
+    return (rgba * 255).astype(np.uint8)
 
-return (np.dstack([np.nan_to_num(rgb) ** 0.85, alpha]) * 255).astype(np.uint8)
-# ═════════════════════════════════════════════ Export
+
 def to_crs(lons, lats, choice):
-lons, lats = np.asarray(lons, float), np.asarray(lats, float)
-if choice.startswith(&quot;WGS84&quot;):
-return lons, lats, &quot;EPSG:4326&quot;
-if choice.startswith(&quot;LV95&quot;):
-epsg = &quot;EPSG:2056&quot;
-else:
-zone = int((np.mean(lons) + 180) // 6) + 1
-epsg = f&quot;EPSG:{(32600 if np.mean(lats) &gt;= 0 else 32700) + zone}&quot;
-xs, ys = rio_transform(&quot;EPSG:4326&quot;, epsg, lons.tolist(), lats.tolist())
-return np.array(xs), np.array(ys), epsg
+    lons = np.asarray(lons, float)
+    lats = np.asarray(lats, float)
+    if choice.startswith("WGS84"):
+        return lons, lats, "EPSG:4326"
+    if choice.startswith("LV95"):
+        epsg = "EPSG:2056"
+    else:
+        zone = int((np.mean(lons) + 180) // 6) + 1
+        code = (32600 if np.mean(lats) >= 0 else 32700) + zone
+        epsg = "EPSG:%d" % code
+    xs, ys = rio_transform("EPSG:4326", epsg, lons.tolist(),
+                           lats.tolist())
+    return np.array(xs), np.array(ys), epsg
+
 
 def make_kml(df):
-pm = &quot;&quot;.join(f&quot;&lt;Placemark&gt;&lt;name&gt;{r.ID}&lt;/name&gt;&lt;description&gt;Index
-{r[&#39;Index&#39;]}&lt;/description&gt;&quot;
-f&quot;&lt;Point&gt;&lt;coordinates&gt;{r.Lon},{r.Lat},0&lt;/coordinates&gt;&lt;/Point&gt;&lt;/Placemark&gt;&quot;
-for _, r in df.iterrows())
-return (&#39;&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;&lt;kml
-xmlns=&quot;http://www.opengis.net/kml/2.2&quot;&gt;&#39;
-f&quot;&lt;Document&gt;&lt;name&gt;TerraScan Gipfel&lt;/name&gt;{pm}&lt;/Document&gt;&lt;/kml&gt;&quot;)
+    pm = ""
+    for _, r in df.iterrows():
+        pm += ("<Placemark><name>%s</name><description>Index %s"
+               "</description><Point><coordinates>%s,%s,0"
+               "</coordinates></Point></Placemark>") % (
+                   r["ID"], r["Index"], r["Lon"], r["Lat"])
+    return ("<?xml version='1.0' encoding='UTF-8'?>"
+            "<kml xmlns='http://www.opengis.net/kml/2.2'><Document>"
+            "<name>TerraScan Gipfel</name>" + pm + "</Document></kml>")
+
 
 def make_gpx(df):
-wp = &quot;&quot;
-for _, r in df.iterrows():
-ele = f&quot;&lt;ele&gt;{r[&#39;Höhe m&#39;]}&lt;/ele&gt;&quot; if np.isfinite(r[&quot;Höhe m&quot;]) else &quot;&quot;
-wp += f&#39;&lt;wpt lat=&quot;{r.Lat}&quot; lon=&quot;{r.Lon}&quot;&gt;{ele}&lt;name&gt;{r.ID}&lt;/name&gt;&lt;desc&gt;Index
-{r[&quot;Index&quot;]}&lt;/desc&gt;&lt;/wpt&gt;&#39;
-return (&#39;&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;&lt;gpx version=&quot;1.1&quot; creator=&quot;TerraScan
-privat&quot; &#39;
-f&#39;xmlns=&quot;http://www.topografix.com/GPX/1/1&quot;&gt;{wp}&lt;/gpx&gt;&#39;)
+    wp = ""
+    for _, r in df.iterrows():
+        ele = ""
+        if np.isfinite(r["Höhe m"]):
+            ele = "<ele>%s</ele>" % r["Höhe m"]
+        wp += ("<wpt lat='%s' lon='%s'>%s<name>%s</name>"
+               "<desc>Index %s</desc></wpt>") % (
+                   r["Lat"], r["Lon"], ele, r["ID"], r["Index"])
+    return ("<?xml version='1.0' encoding='UTF-8'?>"
+            "<gpx version='1.1' creator='TerraScan privat' "
+            "xmlns='http://www.topografix.com/GPX/1/1'>" + wp + "</gpx>")
+
 
 def build_export(objs, G, D, bbox, what, fmt, crs_opt, zval):
-if what == &quot;Gipfelpunkte&quot;:
-if objs.empty:
-raise ValueError(&quot;Keine Gipfel gefunden – Schwelle senken.&quot;)
-if fmt == &quot;KML&quot;:
-return make_kml(objs).encode(), &quot;terrascan_gipfel.kml&quot;, &quot;application/vnd.google-
-earth.kml+xml&quot;
+    ids = None
+    if what == "Gipfelpunkte":
+        if objs.empty:
+            raise ValueError("Keine Gipfel gefunden. Schwelle senken.")
+        if fmt == "KML":
+            return (make_kml(objs).encode(), "terrascan_gipfel.kml",
+                    "application/vnd.google-earth.kml+xml")
+        if fmt == "GPX":
+            return (make_gpx(objs).encode(), "terrascan_gipfel.gpx",
+                    "application/gpx+xml")
+        lons = objs["Lon"].to_numpy(float)
+        lats = objs["Lat"].to_numpy(float)
+        h = objs["Höhe m"].to_numpy(float)
+        idxv = objs["Index"].to_numpy(float)
+        ids = objs["ID"].tolist()
+        tag = "gipfel"
+    else:
+        W, S, E, N = bbox
+        hh, ww = G.shape
+        LON, LAT = np.meshgrid(
+            W + (np.arange(ww) + 0.5) / ww * (E - W),
+            N - (np.arange(hh) + 0.5) / hh * (N - S))
+        ok = np.isfinite(G)
+        lons, lats, idxv = LON[ok], LAT[ok], G[ok]
+        if D is not None:
+            h = D[ok]
+        else:
+            h = np.full(int(ok.sum()), np.nan)
+        tag = "raster"
+    use_h = zval.startswith("Gel")
+    if use_h and not np.isfinite(h).any():
+        raise ValueError("Kein Höhenmodell. Z-Wert Anomalie-Index "
+                         "wählen.")
+    x, y, epsg = to_crs(lons, lats, crs_opt)
+    dec = 8 if epsg == "EPSG:4326" else 3
+    z = h if use_h else idxv
+    df = pd.DataFrame({"X": np.round(x, dec), "Y": np.round(y, dec),
+                       "Z": np.round(z, 2)})
+    code = epsg.split(":")[1]
+    fname = "terrascan_%s_%s.%s" % (tag, code, fmt.lower())
+    if fmt == "XYZ":
+        txt = df.dropna().to_csv(sep=" ", header=False, index=False)
+        return txt.encode(), fname, "text/plain"
+    df["Index"] = np.round(idxv, 1)
+    df["Hoehe_m"] = np.round(h, 1)
+    if ids:
+        df.insert(0, "ID", ids)
+    if fmt == "TXT":
+        txt = df.to_csv(sep="\t", index=False)
+        return txt.encode(), fname, "text/plain"
+    return df.to_csv(index=False).encode(), fname, "text/csv"
 
-if fmt == &quot;GPX&quot;:
-return make_gpx(objs).encode(), &quot;terrascan_gipfel.gpx&quot;, &quot;application/gpx+xml&quot;
-lons, lats = objs.Lon.to_numpy(), objs.Lat.to_numpy()
-h, idxv, ids, tag = objs[&quot;Höhe m&quot;].to_numpy(float), objs[&quot;Index&quot;].to_numpy(float),
-objs.ID.tolist(), &quot;gipfel&quot;
-else:
-W, S, E, N = bbox
-hh, ww = G.shape
-LON, LAT = np.meshgrid(W + (np.arange(ww) + .5) / ww * (E - W), N - (np.arange(hh) + .5)
-/ hh * (N - S))
-ok = np.isfinite(G)
-lons, lats, idxv = LON[ok], LAT[ok], G[ok]
-h = D[ok] if D is not None else np.full(ok.sum(), np.nan)
-ids, tag = None, &quot;raster&quot;
-use_h = zval.startswith(&quot;Gelände&quot;)
-if use_h and not np.isfinite(h).any():
-raise ValueError(&quot;Kein Höhenmodell vorhanden – Z-Wert &#39;Anomalie-Index&#39; wählen.&quot;)
-x, y, epsg = to_crs(lons, lats, crs_opt)
-dec = 8 if epsg == &quot;EPSG:4326&quot; else 3
-df = pd.DataFrame({&quot;X&quot;: np.round(x, dec), &quot;Y&quot;: np.round(y, dec),
-&quot;Z&quot;: np.round(h if use_h else idxv, 2)})
-code = epsg.split(&quot;:&quot;)[1]
-if fmt == &quot;XYZ&quot;:
-return (df.dropna().to_csv(sep=&quot; &quot;, header=False, index=False).encode(),
-f&quot;terrascan_{tag}_{code}.xyz&quot;, &quot;text/plain&quot;)
-df = df.assign(Index=np.round(idxv, 1), Hoehe_m=np.round(h, 1))
-if ids:
-df.insert(0, &quot;ID&quot;, ids)
-sep, mime = (&quot;\t&quot;, &quot;text/plain&quot;) if fmt == &quot;TXT&quot; else (&quot;,&quot;, &quot;text/csv&quot;)
-return df.to_csv(sep=sep, index=False).encode(), f&quot;terrascan_{tag}_{code}.{fmt.lower()}&quot;,
-mime
-# ═════════════════════════════════════════════ 3D-Strukturmodell
+
 def build_3d(G, dem, objs, bbox, pal, cut, hi, mode, view, sep, qs, zex):
-h, w = G.shape
-rows = max(3, int(round(h * qs / 100)))
-x, y = np.linspace(0, 1, w), np.linspace(1, 0, h)[:rows]
-a = np.nan_to_num(np.clip((G[:rows] - cut) / (hi - cut + EPS), 0, 1))
-pcs = pal_rgb(pal)
-cs_pal = [[i / 10, c] for i, c in enumerate(pcs)]
-cs_top = [[0, &quot;#cfd8e3&quot;], [.08, &quot;#cfd8e3&quot;]] + [[.1 + .9 * i / 10, c] for i, c in enumerate(pcs)]
-wire = mode == &quot;Drahtmodell&quot;
-wire_c = lambda col: dict(x=dict(show=True, start=0, end=1, size=3 / w, color=col),
-y=dict(show=True, start=0, end=1, size=3 / h, color=col))
+    h, w = G.shape
+    rows = max(3, int(round(h * qs / 100)))
+    x = np.linspace(0, 1, w)
+    y = np.linspace(1, 0, h)[:rows]
+    a = np.clip((G[:rows] - cut) / (hi - cut + EPS), 0, 1)
+    a = np.nan_to_num(a)
+    pcs = pal_rgb(pal)
+    cs_pal = [[i / 10, c] for i, c in enumerate(pcs)]
+    cs_top = [[0, "#cfd8e3"], [0.08, "#cfd8e3"]]
+    cs_top += [[0.1 + 0.9 * i / 10, c] for i, c in enumerate(pcs)]
+    wire = mode == "Drahtmodell"
 
-tr = [go.Surface(
-x=np.linspace(0, 1, 21), y=np.linspace(y[-1], 1, 21), z=np.zeros((21, 21)),
-showscale=False,
-colorscale=[[0, &quot;#232a36&quot;], [1, &quot;#232a36&quot;]], opacity=.95, hoverinfo=&quot;skip&quot;,
-contours=dict(x=dict(show=True, start=0, end=1, size=.1, color=&quot;#2f6fa3&quot;),
-y=dict(show=True, start=0, end=1, size=.1, color=&quot;#2f6fa3&quot;)))]
-if mode == &quot;Relief&quot;:
-d = dem[:rows] if dem is not None else G[:rows]
-dn = np.nan_to_num((d - np.nanmin(d)) / (np.nanmax(d) - np.nanmin(d) + EPS) * .8)
-tr.append(go.Surface(x=x, y=y, z=dn + .05, surfacecolor=a, cmin=0, cmax=1,
-colorscale=cs_top,
-showscale=False, hoverinfo=&quot;skip&quot;,
-contours=dict(z=dict(show=True, start=.05, end=.85, size=.8 / 12,
-color=&quot;#1f4e5a&quot;))))
-else:
-ztop = sep + a * .6
-body = a &gt; .15
-zcap = np.where(body, sep - .06, np.nan)
-zbot = np.where(body, sep * (1 - .8 * a) - .04, np.nan)
-for zz in ((zbot,) if wire else (zcap, zbot)):
-tr.append(go.Surface(x=x, y=y, z=zz, surfacecolor=a, cmin=0, cmax=1,
-colorscale=cs_pal,
-showscale=False, opacity=.8, hoverinfo=&quot;skip&quot;, hidesurface=wire,
-contours=wire_c(&quot;#fb923c&quot;) if wire else None))
-top = dict(x=x, y=y, z=ztop, surfacecolor=a, cmin=0, cmax=1, colorscale=cs_top,
-showscale=False, hoverinfo=&quot;skip&quot;)
-if wire:
-top.update(hidesurface=True, contours=wire_c(&quot;#7dd3fc&quot;))
-elif mode == &quot;Untergrund&quot;:
-top.update(opacity=.12)
-else:
-top.update(opacity=.85, contours=dict(z=dict(show=True, start=sep + .03, end=sep + .6,
-size=.06, color=&quot;#1f4e5a&quot;)))
-tr.append(go.Surface(**top))
-W, S, E, N = bbox
-lx, ly, lz, rx, ry, rz, dz, txt = [], [], [], [], [], [], [], []
-for _, o in objs.head(12).iterrows():
-c = int(round((o.Lon - W) / (E - W) * (w - 1)))
-r = int(round((N - o.Lat) / (N - S) * (h - 1)))
-if not (0 &lt;= r &lt; rows and 0 &lt;= c &lt; w):
-continue
-if mode == &quot;Relief&quot;:
+    def wire_c(col):
+        return dict(x=dict(show=True, start=0, end=1, size=3 / w,
+                           color=col),
+                    y=dict(show=True, start=0, end=1, size=3 / h,
+                           color=col))
 
-zt = zb = dn[r, c] + .05
-else:
-zt, zb = ztop[r, c], max(sep * (1 - .8 * a[r, c]) - .04, .02)
-lx += [x[c], x[c], None]; ly += [y[r], y[r], None]; lz += [zt + .12, zb, None]
-rx.append(x[c]); ry.append(y[r]); rz.append(zt + .12); dz.append(zb); txt.append(o.ID)
-if rx:
-tr += [go.Scatter3d(x=lx, y=ly, z=lz, mode=&quot;lines&quot;, line=dict(color=&quot;#9ad1ff&quot;, width=3),
-hoverinfo=&quot;skip&quot;),
-go.Scatter3d(x=rx, y=ry, z=rz, mode=&quot;markers+text&quot;, text=txt, textposition=&quot;top
-center&quot;,
-textfont=dict(color=&quot;#e5e7eb&quot;, size=11), hoverinfo=&quot;text&quot;,
-marker=dict(symbol=&quot;circle-open&quot;, size=9, color=&quot;#e8d9a0&quot;)),
-go.Scatter3d(x=rx, y=ry, z=dz, mode=&quot;markers&quot;, hoverinfo=&quot;skip&quot;,
-marker=dict(symbol=&quot;diamond&quot;, size=5, color=&quot;#ff6b6b&quot;))]
-ym = (1 + y[-1]) / 2
-tr.append(go.Scatter3d(x=[.5, .5, 1.07, -.07], y=[1.07, y[-1] - .07, ym, ym], z=[0] * 4,
-mode=&quot;text&quot;,
-text=[&quot;N&quot;, &quot;S&quot;, &quot;O&quot;, &quot;W&quot;], textfont=dict(color=&quot;#94a3b8&quot;, size=14),
-hoverinfo=&quot;skip&quot;))
-cams = {&quot;Isometrisch&quot;: dict(eye=dict(x=1.25, y=-1.45, z=.95)),
-&quot;Abschnitt&quot;: dict(eye=dict(x=.01, y=-2.3, z=.2)),
-&quot;Draufsicht&quot;: dict(eye=dict(x=0, y=0, z=2.4), up=dict(x=0, y=1, z=0)),
-&quot;Darunter&quot;: dict(eye=dict(x=0, y=0, z=-2.4), up=dict(x=0, y=1, z=0))}
-zmax = 1 if mode == &quot;Relief&quot; else sep + .75
-fig = go.Figure(tr)
-fig.update_layout(height=620, showlegend=False, paper_bgcolor=&quot;#070b12&quot;,
-uirevision=view,
-margin=dict(l=0, r=0, t=0, b=0),
-scene=dict(xaxis=dict(visible=False), yaxis=dict(visible=False),
-zaxis=dict(visible=False, range=[0, zmax]), bgcolor=&quot;#070b12&quot;,
-camera=cams[view], aspectmode=&quot;manual&quot;,
-aspectratio=dict(x=1, y=max(1 - y[-1], .1), z=.25 * zex * zmax)))
-return fig
+    gl = dict(show=True, start=0, end=1, size=0.1, color="#2f6fa3")
+    tr = [go.Surface(x=np.linspace(0, 1, 21),
+                     y=np.linspace(y[-1], 1, 21),
+                     z=np.zeros((21, 21)), showscale=False,
+                     colorscale=[[0, "#232a36"], [1, "#232a36"]],
+                     opacity=0.95, hoverinfo="skip",
+                     contours=dict(x=gl, y=gl))]
+    dn = None
+    ztop = None
+    if mode == "Relief":
+        d = dem[:rows] if dem is not None else G[:rows]
+        rng = np.nanmax(d) - np.nanmin(d) + EPS
+        dn = np.nan_to_num((d - np.nanmin(d)) / rng * 0.8)
+        zc = dict(show=True, start=0.05, end=0.85, size=0.8 / 12,
+                  color="#1f4e5a")
+        tr.append(go.Surface(x=x, y=y, z=dn + 0.05, surfacecolor=a,
+                             cmin=0, cmax=1, colorscale=cs_top,
+                             showscale=False, hoverinfo="skip",
+                             contours=dict(z=zc)))
+    else:
+        ztop = sep + a * 0.6
+        body = a > 0.15
+        zcap = np.where(body, sep - 0.06, np.nan)
+        zbot = np.where(body, sep * (1 - 0.8 * a) - 0.04, np.nan)
+        layers = [zbot] if wire else [zcap, zbot]
+        for zz in layers:
+            kw = dict(x=x, y=y, z=zz, surfacecolor=a, cmin=0, cmax=1,
+                      colorscale=cs_pal, showscale=False, opacity=0.8,
+                      hoverinfo="skip")
+            if wire:
+                kw.update(hidesurface=True, contours=wire_c("#fb923c"))
+            tr.append(go.Surface(**kw))
+        top = dict(x=x, y=y, z=ztop, surfacecolor=a, cmin=0, cmax=1,
+                   colorscale=cs_top, showscale=False, hoverinfo="skip")
+        if wire:
+            top.update(hidesurface=True, contours=wire_c("#7dd3fc"))
+        elif mode == "Untergrund":
+            top.update(opacity=0.12)
+        else:
+            zc = dict(show=True, start=sep + 0.03, end=sep + 0.6,
+                      size=0.06, color="#1f4e5a")
+            top.update(opacity=0.85, contours=dict(z=zc))
+        tr.append(go.Surface(**top))
+    W, S, E, N = bbox
+    lx, ly, lz, rx, ry, rz, dz, txt = [], [], [], [], [], [], [], []
+    for _, o in objs.head(12).iterrows():
+        c = int(round((o["Lon"] - W) / (E - W) * (w - 1)))
+        r = int(round((N - o["Lat"]) / (N - S) * (h - 1)))
+        if not (0 <= r < rows and 0 <= c < w):
+            continue
+        if mode == "Relief":
+            zt = dn[r, c] + 0.05
+            zb = zt
+        else:
+            zt = ztop[r, c]
+            zb = max(sep * (1 - 0.8 * a[r, c]) - 0.04, 0.02)
+        lx += [x[c], x[c], None]
+        ly += [y[r], y[r], None]
+        lz += [zt + 0.12, zb, None]
+        rx.append(x[c])
+        ry.append(y[r])
+        rz.append(zt + 0.12)
+        dz.append(zb)
+        txt.append(o["ID"])
+    if rx:
+        tr.append(go.Scatter3d(x=lx, y=ly, z=lz, mode="lines",
+                               line=dict(color="#9ad1ff", width=3),
+                               hoverinfo="skip"))
+        tr.append(go.Scatter3d(
+            x=rx, y=ry, z=rz, mode="markers+text", text=txt,
+            textposition="top center", hoverinfo="text",
+            textfont=dict(color="#e5e7eb", size=11),
+            marker=dict(symbol="circle-open", size=9, color="#e8d9a0")))
+        tr.append(go.Scatter3d(
+            x=rx, y=ry, z=dz, mode="markers", hoverinfo="skip",
+            marker=dict(symbol="diamond", size=5, color="#ff6b6b")))
+    ym = (1 + y[-1]) / 2
+    tr.append(go.Scatter3d(
+        x=[0.5, 0.5, 1.07, -0.07], y=[1.07, y[-1] - 0.07, ym, ym],
+        z=[0, 0, 0, 0], mode="text", text=["N", "S", "O", "W"],
+        textfont=dict(color="#94a3b8", size=14), hoverinfo="skip"))
+    cams = {
+        "Isometrisch": dict(eye=dict(x=1.25, y=-1.45, z=0.95)),
+        "Abschnitt": dict(eye=dict(x=0.01, y=-2.3, z=0.2)),
+        "Draufsicht": dict(eye=dict(x=0, y=0, z=2.4),
+                           up=dict(x=0, y=1, z=0)),
+        "Darunter": dict(eye=dict(x=0, y=0, z=-2.4),
+                         up=dict(x=0, y=1, z=0)),
+    }
+    zmax = 1 if mode == "Relief" else sep + 0.75
+    asp = dict(x=1, y=max(1 - y[-1], 0.1), z=0.25 * zex * zmax)
+    fig = go.Figure(tr)
+    fig.update_layout(
+        height=620, showlegend=False, paper_bgcolor="#070b12",
+        uirevision=view, margin=dict(l=0, r=0, t=0, b=0),
+        scene=dict(xaxis=dict(visible=False), yaxis=dict(visible=False),
+                   zaxis=dict(visible=False, range=[0, zmax]),
+                   bgcolor="#070b12", camera=cams[view],
+                   aspectmode="manual", aspectratio=asp))
+    return fig
 
-@st.dialog(&quot;�� TerraScan 3D-Strukturmodell&quot;, width=&quot;large&quot;)
+
+@st.dialog("🧊 TerraScan 3D-Strukturmodell", width="large")
 def show_3d(G, dem, objs, bbox, pal, cut, hi):
-c1, c2 = st.columns(2)
-mode = c1.segmented_control(&quot;Modus&quot;, [&quot;Geschichtet&quot;, &quot;Untergrund&quot;, &quot;Relief&quot;,
-&quot;Drahtmodell&quot;],
-default=&quot;Geschichtet&quot;, key=&quot;m3d&quot;) or &quot;Geschichtet&quot;
-view = c2.segmented_control(&quot;Ansicht&quot;, [&quot;Isometrisch&quot;, &quot;Abschnitt&quot;, &quot;Draufsicht&quot;, &quot;Darunter&quot;],
-default=&quot;Isometrisch&quot;, key=&quot;v3d&quot;) or &quot;Isometrisch&quot;
+    c1, c2 = st.columns(2)
+    mode = c1.segmented_control(
+        "Modus", ["Geschichtet", "Untergrund", "Relief", "Drahtmodell"],
+        default="Geschichtet", key="m3d") or "Geschichtet"
+    view = c2.segmented_control(
+        "Ansicht", ["Isometrisch", "Abschnitt", "Draufsicht", "Darunter"],
+        default="Isometrisch", key="v3d") or "Isometrisch"
+    s1, s2, s3 = st.columns(3)
+    sep = s1.slider("Schichttrennung", 0.5, 3.0, 1.4, 0.1, key="sep3d")
+    qs = s2.slider("Querschnitt %", 10, 100, 100, 5, key="qs3d")
+    zex = s3.slider("Z-Überhöhung", 0.2, 3.0, 1.1, 0.1, key="zx3d")
+    info = "%s · Index %.0f bis %.0f · %d Gipfel" % (
+        pal, cut, hi, len(objs))
+    if dem is not None:
+        span = np.nanmax(dem) - np.nanmin(dem)
+        info += " · Höhenspanne %.0f m" % span
+    st.caption(info)
+    fig = build_3d(G, dem, objs, bbox, pal, cut, hi, mode, view, sep,
+                   qs, zex)
+    cfg = {"displaylogo": False,
+           "toImageButtonOptions": {"format": "png", "scale": 2,
+                                    "filename": "terrascan_3d"}}
+    st.plotly_chart(fig, use_container_width=True, config=cfg)
+    st.caption("PNG: Kamera-Symbol oben rechts. Untergrundkörper sind "
+               "schematisch, keine gemessene Tiefe.")
 
-s1, s2, s3 = st.columns(3)
-sep = s1.slider(&quot;Schichttrennung&quot;, .5, 3.0, 1.4, .1, key=&quot;sep3d&quot;)
-qs = s2.slider(&quot;Querschnitt %&quot;, 10, 100, 100, 5, key=&quot;qs3d&quot;)
-zex = s3.slider(&quot;Z-Überhöhung&quot;, .2, 3.0, 1.1, .1, key=&quot;zx3d&quot;)
-rng = f&quot; · Höhenspanne {np.nanmax(dem) - np.nanmin(dem):.0f} m&quot; if dem is not None else &quot;&quot;
-st.caption(f&quot;{pal} · Index {cut:.0f}–{hi:.0f} · {len(objs)} Gipfel{rng}&quot;)
-st.plotly_chart(build_3d(G, dem, objs, bbox, pal, cut, hi, mode, view, sep, qs, zex),
-use_container_width=True,
-config={&quot;displaylogo&quot;: False,
-&quot;toImageButtonOptions&quot;: {&quot;format&quot;: &quot;png&quot;, &quot;filename&quot;: &quot;terrascan_3d&quot;, &quot;scale&quot;:
-2}})
-st.caption(&quot;�� PNG: Kamera-Symbol oben rechts · Untergrundkörper = schematisch
-Darstellung &quot;
-&quot;der Oberflächen-Anomalie, keine gemessene Tiefe.&quot;)
-# ═════════════════════════════════════════════ State &amp; Callbacks
-for k, v in dict(lat=47.5339, lon=7.7220, radius=350, profile=&quot;Mischstruktur&quot;, raw=None,
-gps=False,
-last_click=None, pending=None, focus=None, map_center=None, scan_now=False,
-hits=[], map_ver=0, zoom=15).items():
-st.session_state.setdefault(k, v)
+
+DEFAULTS = dict(lat=47.5339, lon=7.7220, radius=350,
+                profile="Mischstruktur", raw=None, gps=False,
+                last_click=None, pending=None, focus=None,
+                map_center=None, scan_now=False, hits=[], map_ver=0,
+                zoom=15)
+for key, val in DEFAULTS.items():
+    if key not in st.session_state:
+        st.session_state[key] = val
 if st.session_state.pending:
-st.session_state.lat, st.session_state.lon = st.session_state.pending
-st.session_state.pending = None
+    pend = st.session_state.pending
+    st.session_state.lat = pend[0]
+    st.session_state.lon = pend[1]
+    st.session_state.pending = None
+
 
 def bump_map():
-st.session_state.map_ver += 1
+    st.session_state.map_ver += 1
+
 
 def jump(la, lo, zoom=16):
-st.session_state.update(lat=float(la), lon=float(lo), zoom=zoom, raw=None, focus=None)
-bump_map()
-if st.session_state.get(&quot;auto_scan&quot;):
-st.session_state.scan_now = True
+    st.session_state.lat = float(la)
+    st.session_state.lon = float(lo)
+    st.session_state.zoom = zoom
+    st.session_state.raw = None
+    st.session_state.focus = None
+    bump_map()
+    if st.session_state.get("auto_scan"):
+        st.session_state.scan_now = True
+
 
 def on_search():
-q = (st.session_state.get(&quot;search&quot;) or &quot;&quot;).strip()
-if not q:
-return
-st.session_state.hit_sel = 0
-c = parse_coords(q)
-if c:
+    q = (st.session_state.get("search") or "").strip()
+    if not q:
+        return
+    st.session_state.hit_sel = 0
+    c = parse_coords(q)
+    if c:
+        st.session_state.hits = []
+        jump(c[0], c[1])
+        return
+    try:
+        hits = geocode(q)
+    except Exception as e:
+        st.session_state.hits = []
+        st.toast("Ortssuche fehlgeschlagen: %s" % e, icon="⚠️")
+        return
+    st.session_state.hits = hits
+    if hits:
+        jump(hits[0][1], hits[0][2], hits[0][3])
+    else:
+        st.toast("Ort nicht gefunden.", icon="⚠️")
 
-st.session_state.hits = []
-jump(*c)
-return
-try:
-hits = geocode(q)
-except Exception as e:
-st.session_state.hits = []
-st.toast(f&quot;Ortssuche fehlgeschlagen: {e}&quot;, icon=&quot;⚠️&quot;)
-return
-st.session_state.hits = hits
-if hits:
-jump(hits[0][1], hits[0][2], hits[0][3])
-else:
-st.toast(&quot;Ort nicht gefunden – anders schreiben oder genauer angeben.&quot;, icon=&quot;⚠️&quot;)
 
 def on_hit():
-i = st.session_state.get(&quot;hit_sel&quot;, 0)
-if i &lt; len(st.session_state.hits):
-_, la, lo, z = st.session_state.hits[i]
-jump(la, lo, z)
+    i = st.session_state.get("hit_sel", 0)
+    if i < len(st.session_state.hits):
+        hit = st.session_state.hits[i]
+        jump(hit[1], hit[2], hit[3])
+
 
 def on_quick():
-res = parse_coords(st.session_state.quick)
-if res:
-jump(*res)
-else:
-st.toast(&quot;Koordinaten nicht erkannt&quot;, icon=&quot;⚠️&quot;)
+    c = parse_coords(st.session_state.quick)
+    if c:
+        jump(c[0], c[1])
+    else:
+        st.toast("Koordinaten nicht erkannt", icon="⚠️")
 
-def use_preset(p):
-st.session_state.update(lat=p[&quot;lat&quot;], lon=p[&quot;lon&quot;], radius=p[&quot;radius&quot;], profile=p[&quot;profile&quot;],
-focus=None, scan_now=True)
-bump_map()
+
+def use_preset(name):
+    la, lo, rad, prof = PRESETS[name]
+    st.session_state.lat = la
+    st.session_state.lon = lo
+    st.session_state.radius = rad
+    st.session_state.profile = prof
+    st.session_state.focus = None
+    st.session_state.scan_now = True
+    bump_map()
+
 
 def set_focus(la, lo):
-st.session_state.focus = (la, lo) if la is not None else None
-bump_map()
+    if la is None:
+        st.session_state.focus = None
+    else:
+        st.session_state.focus = (la, lo)
+    bump_map()
+
 
 def scan_here():
-if st.session_state.map_center:
+    if st.session_state.map_center:
+        st.session_state.lat = st.session_state.map_center[0]
+        st.session_state.lon = st.session_state.map_center[1]
+    st.session_state.scan_now = True
 
-st.session_state.lat, st.session_state.lon = st.session_state.map_center
-st.session_state.scan_now = True
-# ═════════════════════════════════════════════ Sidebar
-scan, upl = False, None
+
+scan = False
+upl = None
 with st.sidebar:
-st.markdown(&quot;## ��️ TerraScan *privat*&quot;)
-t_k, t_h, t_g = st.tabs([&quot;�� Koordinaten&quot;, &quot;�� Heatmap&quot;, &quot;⛰️ Gipfel&quot;])
-with t_k:
-st.text_input(&quot;�� Ortssuche (weltweit) – Enter drücken&quot;, key=&quot;search&quot;
-on_change=on_search,
-placeholder=&quot;z. B. Pompeji, Zermatt, Machu Picchu …&quot;)
-if len(st.session_state.hits) &gt; 1:
-hits = st.session_state.hits
-st.selectbox(&quot;Treffer&quot;, range(len(hits)), key=&quot;hit_sel&quot;, on_change=on_hit,
-format_func=lambda i: hits[i][0], label_visibility=&quot;collapsed&quot;)
-st.toggle(&quot;Nach Suche direkt scannen&quot;, key=&quot;auto_scan&quot;)
-st.divider()
-mode = st.radio(&quot;Generierungsmodus&quot;, [&quot;Satellitenscan&quot;, &quot;Manuelle Punktdaten&quot;],
-horizontal=True)
-st.text_input(&quot;Schnelle Koordinateneingabe (DD oder DMS)&quot;, key=&quot;quick&quot;,
-on_change=on_quick,
-placeholder=&quot;47.5339, 7.7220 oder 47°32&#39;02\&quot;N 7°43&#39;19\&quot;E&quot;)
-c1, c2 = st.columns(2)
-c1.number_input(&quot;Breitengrad (Lat)&quot;, key=&quot;lat&quot;, min_value=-90.0, max_value=90.0,
-step=1e-4,
-format=&quot;%.6f&quot;, on_change=bump_map)
-c2.number_input(&quot;Längengrad (Lng)&quot;, key=&quot;lon&quot;, min_value=-180.0, max_value=180.0,
-step=1e-4,
-format=&quot;%.6f&quot;, on_change=bump_map)
-if mode == &quot;Satellitenscan&quot;:
-c3, c4 = st.columns(2)
-c3.number_input(&quot;Scanradius (m)&quot;, min_value=100, max_value=5000, step=50,
-key=&quot;radius&quot;)
-c4.selectbox(&quot;Anomalieprofil&quot;, PROFILES, key=&quot;profile&quot;)
-scan = st.button(&quot;�� Go &amp; Scan&quot;, type=&quot;primary&quot;, use_container_width=True)
-else:
-upl = st.file_uploader(&quot;CSV mit lat, lon, value&quot;, type=&quot;csv&quot;)
-st.download_button(&quot;�� Vorlage&quot;, &quot;lat,lon,value\n47.5339,7.7220,12.5\n&quot;, &quot;vorlage.csv&quot;)
-c5, c6 = st.columns(2)
-c5.toggle(&quot;Auf Karte wählen&quot;, key=&quot;click_mode&quot;)
-if c6.button(&quot;�� Mein GPS&quot;, use_container_width=True):
-st.session_state.gps = True
+    st.markdown("## 🛰️ TerraScan privat")
+    t_k, t_h, t_g = st.tabs(["📍 Koordinaten", "🔥 Heatmap", "⛰️ Gipfel"])
+    with t_k:
+        st.text_input("🔎 Ortssuche weltweit (Enter drücken)",
+                      key="search", on_change=on_search,
+                      placeholder="z. B. Pompeji, Zermatt, Machu Picchu")
+        hits = st.session_state.hits
+        if len(hits) > 1:
+            st.selectbox("Treffer", list(range(len(hits))),
+                         key="hit_sel", on_change=on_hit,
+                         label_visibility="collapsed",
+                         format_func=lambda i: hits[i][0])
+        st.toggle("Nach Suche direkt scannen", key="auto_scan")
+        st.divider()
+        mode = st.radio("Generierungsmodus",
+                        ["Satellitenscan", "Manuelle Punktdaten"],
+                        horizontal=True)
+        st.text_input("Koordinaten (DD oder DMS)", key="quick",
+                      on_change=on_quick, placeholder="47.5339, 7.7220")
+        c1, c2 = st.columns(2)
+        c1.number_input("Breitengrad", key="lat", min_value=-90.0,
+                        max_value=90.0, step=0.0001, format="%.6f",
+                        on_change=bump_map)
+        c2.number_input("Längengrad", key="lon", min_value=-180.0,
+                        max_value=180.0, step=0.0001, format="%.6f",
+                        on_change=bump_map)
+        if mode == "Satellitenscan":
+            c3, c4 = st.columns(2)
+            c3.number_input("Scanradius (m)", min_value=100,
+                            max_value=5000, step=50, key="radius")
+            c4.selectbox("Anomalieprofil", PROFILES, key="profile")
+            scan = st.button("🔍 Go und Scan", type="primary",
+                             use_container_width=True)
+        else:
+            upl = st.file_uploader("CSV mit lat, lon, value",
+                                   type="csv")
+            st.download_button("📄 Vorlage",
+                               "lat,lon,value\n47.5339,7.7220,12.5\n",
+                               "vorlage.csv")
+        c5, c6 = st.columns(2)
+        c5.toggle("Auf Karte wählen", key="click_mode")
+        if c6.button("📡 Mein GPS", use_container_width=True):
+            st.session_state.gps = True
+    with t_h:
+        hide_built = st.toggle("🏘️ Siedlungen und Wasser ausblenden",
+                               True, help="ESA WorldCover, plus 20 m Rand")
+        sat_view = st.selectbox("🛰️ Satellitenbild zum Vergleich",
+                                ["Aus", "Echtfarben", "Falschfarben"])
+        c1, c2 = st.columns(2)
+        show_heat = c1.toggle("Wärmeschicht", True)
+        show_cont = c2.toggle("Konturen", True)
+        c3, c4 = st.columns(2)
+        show_lbl = c3.toggle("Konturetiketten", False)
+        show_pins = c4.toggle("Spitzenstifte", True)
+        palette = st.selectbox("Farbpalette", list(PALETTES))
+        st.markdown(gradient_html(palette), unsafe_allow_html=True)
+        transp = st.slider("Hintergrundtransparenz-Grenze %", 0, 90, 28)
+        opacity = st.slider("Deckkraft der Schicht %", 10, 100, 88)
+        n_levels = st.slider("Anzahl Konturebenen", 3, 25, 12)
+        res = st.selectbox("Rasterauflösung", [64, 96, 128, 192, 256],
+                           index=1,
+                           format_func=lambda r: "%d x %d" % (r, r))
+        feature_m = st.slider("Strukturgrösse (m)", 20, 300, 60)
+        with st.expander("🛰️ Satellitendaten"):
+            today = dt.date.today()
+            d_to = st.date_input("Bis", today)
+            d_from = st.date_input("Von",
+                                   today - dt.timedelta(days=365))
+            max_cloud = st.slider("Max. Wolken %", 0, 100, 20)
+            n_scenes = st.slider("Szenen (Median)", 1, 6, 3)
+            st.caption("Bewölkte Regionen: Zeitraum 2-3 Jahre und "
+                       "Wolken 40-60. Schnee: nur Sommermonate.")
+    with t_g:
+        st.markdown("**Beispielorte (weltweit)**")
+        for name in PRESETS:
+            st.button("📍 " + name, key="pre_" + name,
+                      on_click=use_preset, args=(name,),
+                      use_container_width=True)
+        thr = st.slider("Gipfel-Schwelle (Index)", 60, 250, 100,
+                        help="100 entspricht 2 Sigma Abweichung")
 
-with t_h:
-hide_built = st.toggle(&quot;��️ Siedlungen &amp; Wasser ausblenden&quot;, True,
-help=&quot;ESA WorldCover (2021): bebaute Flächen und Gewässer + ~20 m
-Rand &quot;
-&quot;werden ignoriert. Neue Gebäude/kleine Wege kennt die Karte nicht.&quot;)
-sat_view = st.selectbox(&quot;��️ Satellitenbild zum Vergleich&quot;,
-[&quot;Aus&quot;, &quot;Echtfarben&quot;, &quot;Falschfarben (Vegetation)&quot;],
-help=&quot;Zeigt das Sentinel-2-Bild, das der Scan ausgewertet hat. &quot;
-&quot;Falschfarben: gesunde Vegetation = rot.&quot;)
-c1, c2 = st.columns(2)
-show_heat = c1.toggle(&quot;Wärmeschicht&quot;, True)
-show_cont = c2.toggle(&quot;Konturen&quot;, True)
-c3, c4 = st.columns(2)
-show_lbl = c3.toggle(&quot;Konturetiketten&quot;, False)
-show_pins = c4.toggle(&quot;Spitzenstifte&quot;, True)
-palette = st.selectbox(&quot;Surfer / Radar Farbpalette&quot;, list(PALETTES))
-st.markdown(gradient_html(palette), unsafe_allow_html=True)
-transp = st.slider(&quot;Hintergrundtransparenz-Grenze %&quot;, 0, 90, 28)
-opacity = st.slider(&quot;Deckkraft der Schicht %&quot;, 10, 100, 88)
-n_levels = st.slider(&quot;Anzahl der Konturebenen&quot;, 3, 25, 12)
-res = st.selectbox(&quot;Rasterauflösung&quot;, [64, 96, 128, 192, 256], index=1,
-format_func=lambda r: f&quot;{r} × {r}&quot;)
-feature_m = st.slider(&quot;Strukturgrösse (m)&quot;, 20, 300, 60)
-with st.expander(&quot;��️ Satellitendaten&quot;):
-d_to = st.date_input(&quot;Bis&quot;, dt.date.today())
-d_from = st.date_input(&quot;Von&quot;, dt.date.today() - dt.timedelta(days=365))
-max_cloud = st.slider(&quot;Max. Wolken %&quot;, 0, 100, 20)
-n_scenes = st.slider(&quot;Szenen (Median)&quot;, 1, 6, 3)
-st.caption(&quot;Tropen/bewölkte Regionen: Zeitraum 2–3 Jahre, Wolken 40–60 %. &quot;
-&quot;Schneeregionen: nur Sommermonate wählen.&quot;)
-with t_g:
-st.markdown(&quot;**Schnelle Regionen-Voreinstellungen**&quot;)
-for name, p in PRESETS.items():
-st.button(f&quot;�� **{name}** · {p[&#39;info&#39;]}&quot;, key=f&quot;pre_{name}&quot;, on_click=use_preset, args=(p,),
-use_container_width=True)
-thr = st.slider(&quot;Gipfel-Schwelle (Index)&quot;, 60, 250, 100, help=&quot;100 entspricht 2σ
-Abweichung&quot;)
-# ═════════════════════════════════════════════ GPS &amp; Daten laden
 if st.session_state.gps:
-from streamlit_js_eval import get_geolocation
-loc = get_geolocation()
-if loc and &quot;coords&quot; in loc:
+    from streamlit_js_eval import get_geolocation
+    loc = get_geolocation()
+    if loc and "coords" in loc:
+        st.session_state.pending = (loc["coords"]["latitude"],
+                                    loc["coords"]["longitude"])
+        st.session_state.gps = False
+        bump_map()
+        st.rerun()
+    elif loc:
+        st.warning("GPS nicht verfügbar. Browserfreigabe prüfen.")
+        st.session_state.gps = False
 
-st.session_state.pending = (loc[&quot;coords&quot;][&quot;latitude&quot;], loc[&quot;coords&quot;][&quot;longitude&quot;])
-st.session_state.gps = False
-bump_map()
-st.rerun()
-elif loc:
-st.warning(&quot;GPS nicht verfügbar – Browserfreigabe prüfen.&quot;)
-st.session_state.gps = False
-lat, lon = st.session_state.lat, st.session_state.lon
-radius, profile = int(st.session_state.radius), st.session_state.profile
+lat = st.session_state.lat
+lon = st.session_state.lon
+radius = int(st.session_state.radius)
+profile = st.session_state.profile
 if scan or st.session_state.scan_now:
-st.session_state.scan_now, st.session_state.focus = False, None
-with st.spinner(&quot;Lade Sentinel-2, Höhendaten &amp; Landbedeckung … (erster Scan 20–60 s)&quot;):
-try:
-b, dem, wc, sc, bbox = load_satellite(round(lat, 5), round(lon, 5), radius, str(d_from),
-str(d_to), max_cloud, n_scenes)
-st.session_state.raw = dict(kind=&quot;sat&quot;, bands=b, dem=dem, wc=wc, scenes=sc,
-bbox=bbox, radius=radius)
-bump_map()
-except Exception as e:
-st.error(f&quot;Scan fehlgeschlagen: {e}&quot;)
-if mode == &quot;Manuelle Punktdaten&quot; and upl:
-try:
-g, bbox = grid_points(pd.read_csv(upl, sep=None, engine=&quot;python&quot;))
-st.session_state.raw = dict(kind=&quot;pts&quot;, grid=g, bbox=bbox, scenes=None)
-except Exception as e:
-st.error(f&quot;CSV-Fehler: {e}&quot;)
-raw, G, dem_s, objs, masked_pct = st.session_state.raw, None, None, pd.DataFrame(), None
-lo = hi = cut = 0.0
-if raw:
-try:
-if raw[&quot;kind&quot;] == &quot;sat&quot;:
-bands, mask = raw[&quot;bands&quot;], None
-if hide_built and raw.get(&quot;wc&quot;) is not None:
-mask = build_mask(raw[&quot;wc&quot;])
-masked_pct = 100 * mask.mean()
-bands = {k: np.where(mask, np.nan, v) for k, v in bands.items()}
-n = raw[&quot;bands&quot;][&quot;B04&quot;].shape[0]
-idx = compute_index(bands, raw[&quot;dem&quot;], profile, 2 * raw[&quot;radius&quot;] / n, feature_m)
-if mask is not None:
-idx[mask] = np.nan
-dem_s = resample(raw[&quot;dem&quot;], res)
-else:
+    st.session_state.scan_now = False
+    st.session_state.focus = None
+    with st.spinner("Lade Satellitendaten (erster Scan 20-60 s)"):
+        try:
+            b, dem, wc, sc, bbox = load_satellite(
+                round(lat, 5), round(lon, 5), radius, str(d_from),
+                str(d_to), max_cloud, n_scenes)
+            st.session_state.raw = dict(kind="sat", bands=b, dem=dem,
+                                        wc=wc, scenes=sc, bbox=bbox,
+                                        radius=radius)
+            bump_map()
+        except Exception as e:
+            st.error("Scan fehlgeschlagen: %s" % e)
+if mode == "Manuelle Punktdaten" and upl is not None:
+    try:
+        pts = pd.read_csv(upl, sep=None, engine="python")
+        g, bbox = grid_points(pts)
+        st.session_state.raw = dict(kind="pts", grid=g, bbox=bbox,
+                                    scenes=None)
+    except Exception as e:
+        st.error("CSV-Fehler: %s" % e)
 
-idx = 50 + 25 * robust_z(raw[&quot;grid&quot;])
-dem_s = resample(raw[&quot;grid&quot;], res)
-if not np.isfinite(idx).any():
-raise ValueError(&quot;Alles ausgeblendet – Schalter &#39;Siedlungen &amp; Wasser ausblenden&#39;
-ausschalten.&quot;)
-G = resample(idx, res)
-lo = float(np.nanmin(G))
-hi = max(float(np.nanpercentile(G, 99.9)), lo + 1)
-cut = lo + transp / 100 * (hi - lo)
-objs = detect_objects(G, dem_s, raw[&quot;bbox&quot;], thr)
-except Exception as e:
-st.error(f&quot;Analyse-Fehler: {e}&quot;)
+raw = st.session_state.raw
 G = None
-# ═════════════════════════════════════════════ Kopfleiste &amp; Karte
-top = st.columns([3, 1.3, 1.1])
-base = top[0].radio(&quot;Karte&quot;, list(BASEMAPS), horizontal=True, label_visibility=&quot;collapsed&quot;)
-top[1].button(&quot;�� Diesen Bereich scannen&quot;, on_click=scan_here, use_container_width=True)
-if top[2].button(&quot;�� 3D-Oberfläche&quot;, type=&quot;primary&quot;, use_container_width=True):
-if G is None:
-st.toast(&quot;Bitte zuerst scannen&quot;, icon=&quot;ℹ️&quot;)
-else:
-show_3d(G, dem_s, objs, raw[&quot;bbox&quot;], palette, cut, hi)
-focus = st.session_state.focus
-m = folium.Map(focus or [lat, lon], zoom_start=19 if focus else st.session_state.zoom,
-tiles=None, max_zoom=21, control_scale=True)
-for url, attr in BASEMAPS[base]:
-folium.TileLayer(url, attr=attr, max_zoom=21, max_native_zoom=18).add_to(m)
-MousePosition(position=&quot;bottomleft&quot;, separator=&quot;, &quot;, num_digits=6).add_to(m)
+dem_s = None
+objs = pd.DataFrame()
+masked_pct = None
+lo = 0.0
+hi = 0.0
+cut = 0.0
 if raw:
-W, S, E, N = raw[&quot;bbox&quot;]
-if sat_view != &quot;Aus&quot; and raw[&quot;kind&quot;] == &quot;sat&quot;:
-kind = &quot;Echtfarben&quot; if sat_view == &quot;Echtfarben&quot; else &quot;Falschfarben&quot;
-folium.raster_layers.ImageOverlay(sat_image(raw[&quot;bands&quot;], kind), [[S, W], [N, E]],
-opacity=1).add_to(m)
-if G is not None:
-if show_heat:
-rgba = cmap(palette)(np.nan_to_num(np.clip((G - lo) / (hi - lo), 0, 1)))
-rgba[..., 3] = np.isfinite(G) &amp; (G &gt;= cut)
-folium.raster_layers.ImageOverlay((rgba * 255).astype(np.uint8), [[S, W], [N, E]],
-opacity=opacity / 100).add_to(m)
-if show_cont or show_lbl:
+    try:
+        if raw["kind"] == "sat":
+            bands = raw["bands"]
+            mask = None
+            if hide_built and raw.get("wc") is not None:
+                mask = build_mask(raw["wc"])
+                masked_pct = 100 * mask.mean()
+                bands = {k: np.where(mask, np.nan, v)
+                         for k, v in bands.items()}
+            n = raw["bands"]["B04"].shape[0]
+            idx = compute_index(bands, raw["dem"], profile,
+                                2 * raw["radius"] / n, feature_m)
+            if mask is not None:
+                idx[mask] = np.nan
+            dem_s = resample(raw["dem"], res)
+        else:
+            idx = 50 + 25 * robust_z(raw["grid"])
+            dem_s = resample(raw["grid"], res)
+        if not np.isfinite(idx).any():
+            raise ValueError("Alles ausgeblendet. Filter ausschalten.")
+        G = resample(idx, res)
+        lo = float(np.nanmin(G))
+        hi = max(float(np.nanpercentile(G, 99.9)), lo + 1)
+        cut = lo + transp / 100 * (hi - lo)
+        objs = detect_objects(G, dem_s, raw["bbox"], thr)
+    except Exception as e:
+        st.error("Analyse-Fehler: %s" % e)
+        G = None
 
-lines = contour_lines(G, raw[&quot;bbox&quot;], np.linspace(cut, hi, n_levels + 2)[1:-1])
-if show_cont:
-for lv, seg in lines:
-folium.PolyLine(seg[:, ::-1].tolist(), color=&quot;#e2f3ff&quot;, weight=1, opacity=.75).add_to(m)
-if show_lbl:
-best = {}
-for lv, seg in lines:
-if len(seg) &gt; len(best.get(lv, [])):
-best[lv] = seg
-for lv, seg in best.items():
-p = seg[len(seg) // 2]
-folium.Marker([p[1], p[0]], icon=folium.DivIcon(icon_size=(40, 14), icon_anchor=(20,
-7), html=(
-f&quot;&lt;div style=&#39;color:#fff;font:10px monospace;text-shadow:0 0 3px
-#000&#39;&gt;{lv:.0f}&lt;/div&gt;&quot;))).add_to(m)
-if raw[&quot;kind&quot;] == &quot;sat&quot;:
-folium.Circle([(S + N) / 2, (W + E) / 2], raw[&quot;radius&quot;], color=&quot;#00e5ff&quot;, weight=1,
-dash_array=&quot;6&quot;).add_to(m)
-if show_pins:
-for _, r in objs.iterrows():
-folium.CircleMarker([r.Lat, r.Lon], 4, color=&quot;white&quot;, weight=1, fill=True,
-fill_color=&quot;#ff2d55&quot;,
-fill_opacity=1, tooltip=f&quot;{r.ID} · Index {r[&#39;Index&#39;]} · {r[&#39;Fläche m²&#39;]}
-m²&quot;).add_to(m)
-folium.Marker([r.Lat, r.Lon], icon=folium.DivIcon(icon_size=(110, 18), icon_anchor=(-8,
-18), html=(
-f&quot;&lt;div style=&#39;background:rgba(0,0,0,.75);color:#fff;font:11px monospace;padding:1px
-5px;&quot;
-f&quot;border-radius:3px;display:inline-block;white-space:nowrap&#39;&gt;{r.ID}
-{r[&#39;Index&#39;]:.1f}&lt;/div&gt;&quot;))).add_to(m)
-if not focus:
-m.fit_bounds([[S, W], [N, E]])
-folium.Marker([lat, lon], tooltip=&quot;Scanpunkt&quot;, icon=folium.Icon(icon=&quot;crosshairs&quot;,
-prefix=&quot;fa&quot;)).add_to(m)
-out = st_folium(m, height=640, use_container_width=True, returned_objects=[&quot;last_clicked&quot;,
-&quot;center&quot;],
-key=f&quot;map_{st.session_state.map_ver}&quot;)
+top = st.columns([3, 1.3, 1.1])
+base = top[0].radio("Karte", list(BASEMAPS), horizontal=True,
+                    label_visibility="collapsed")
+top[1].button("🎯 Diesen Bereich scannen", on_click=scan_here,
+              use_container_width=True)
+if top[2].button("🧊 3D-Oberfläche", type="primary",
+                 use_container_width=True):
+    if G is None:
+        st.toast("Bitte zuerst scannen", icon="ℹ️")
+    else:
+        show_3d(G, dem_s, objs, raw["bbox"], palette, cut, hi)
+
+focus = st.session_state.focus
+center = list(focus) if focus else [lat, lon]
+zoom = 19 if focus else st.session_state.zoom
+m = folium.Map(location=center, zoom_start=zoom, tiles=None,
+               max_zoom=21, control_scale=True)
+for url, attr in BASEMAPS[base]:
+    folium.TileLayer(url, attr=attr, max_zoom=21,
+                     max_native_zoom=18).add_to(m)
+MousePosition(position="bottomleft", separator=", ",
+              num_digits=6).add_to(m)
+
+bounds = None
+if raw:
+    W, S, E, N = raw["bbox"]
+    bounds = [[S, W], [N, E]]
+    if sat_view != "Aus" and raw["kind"] == "sat":
+        img = sat_image(raw["bands"], sat_view)
+        folium.raster_layers.ImageOverlay(img, bounds).add_to(m)
+if G is not None:
+    if show_heat:
+        norm = np.clip((G - lo) / (hi - lo), 0, 1)
+        rgba = cmap(palette)(np.nan_to_num(norm))
+        rgba[..., 3] = np.isfinite(G) & (G >= cut)
+        img = (rgba * 255).astype(np.uint8)
+        folium.raster_layers.ImageOverlay(
+            img, bounds, opacity=opacity / 100).add_to(m)
+    if show_cont or show_lbl:
+        levels = np.linspace(cut, hi, n_levels + 2)[1:-1]
+        lines = contour_lines(G, raw["bbox"], levels)
+        if show_cont:
+            for lv, seg in lines:
+                folium.PolyLine(seg[:, ::-1].tolist(), color="#e2f3ff",
+                                weight=1, opacity=0.75).add_to(m)
+        if show_lbl:
+            best = {}
+            for lv, seg in lines:
+                if len(seg) > len(best.get(lv, [])):
+                    best[lv] = seg
+            for lv, seg in best.items():
+                p = seg[len(seg) // 2]
+                lbl = ("<div style='color:#fff;font:10px monospace;"
+                       "text-shadow:0 0 3px #000'>%.0f</div>") % lv
+                folium.Marker([p[1], p[0]], icon=folium.DivIcon(
+                    html=lbl, icon_size=(40, 14),
+                    icon_anchor=(20, 7))).add_to(m)
+    if raw["kind"] == "sat":
+        folium.Circle([(S + N) / 2, (W + E) / 2], radius=raw["radius"],
+                      color="#00e5ff", weight=1, fill=False,
+                      dash_array="6").add_to(m)
+    if show_pins:
+        for _, r in objs.iterrows():
+            tip = "%s · Index %.1f" % (r["ID"], r["Index"])
+            folium.CircleMarker([r["Lat"], r["Lon"]], radius=4,
+                                color="white", weight=1, fill=True,
+                                fill_color="#ff2d55", fill_opacity=1,
+                                tooltip=tip).add_to(m)
+            lbl = ("<div style='background:rgba(0,0,0,.75);color:#fff;"
+                   "font:11px monospace;padding:1px 5px;"
+                   "border-radius:3px;display:inline-block;"
+                   "white-space:nowrap'>%s %.1f</div>") % (
+                       r["ID"], r["Index"])
+            folium.Marker([r["Lat"], r["Lon"]], icon=folium.DivIcon(
+                html=lbl, icon_size=(110, 18),
+                icon_anchor=(-8, 18))).add_to(m)
+    if not focus:
+        m.fit_bounds(bounds)
+folium.Marker([lat, lon], tooltip="Scanpunkt",
+              icon=folium.Icon(icon="crosshairs", prefix="fa")).add_to(m)
+
+out = st_folium(m, height=640, use_container_width=True,
+                returned_objects=["last_clicked", "center"],
+                key="map_%d" % st.session_state.map_ver)
 if out:
-if out.get(&quot;center&quot;):
-st.session_state.map_center = (round(out[&quot;center&quot;][&quot;lat&quot;], 6), round(out[&quot;center&quot;][&quot;lng&quot;], 6))
-if out.get(&quot;last_clicked&quot;):
-pt = (round(out[&quot;last_clicked&quot;][&quot;lat&quot;], 6), round(out[&quot;last_clicked&quot;][&quot;lng&quot;], 6))
-if pt != st.session_state.last_click:
+    if out.get("center"):
+        st.session_state.map_center = (round(out["center"]["lat"], 6),
+                                       round(out["center"]["lng"], 6))
+    if out.get("last_clicked"):
+        pt = (round(out["last_clicked"]["lat"], 6),
+              round(out["last_clicked"]["lng"], 6))
+        if pt != st.session_state.last_click:
+            st.session_state.last_click = pt
+            if st.session_state.get("click_mode"):
+                st.session_state.pending = pt
+                bump_map()
+                st.rerun()
 
-st.session_state.last_click = pt
-if st.session_state.click_mode:
-st.session_state.pending = pt
-st.rerun()
 if G is not None:
-st.markdown(f&quot;&lt;div style=&#39;font:12px monospace;display:flex;justify-content:space-between&#39;&gt;&quot;
-f&quot;&lt;span&gt;{lo:.1f}&lt;/span&gt;&lt;span&gt;{(lo + hi) / 2:.1f}&lt;/span&gt;&lt;span&gt;{hi:.1f}&lt;/span&gt;&lt;/div&gt;&quot;
-+ gradient_html(palette), unsafe_allow_html=True)
-info = f&quot;Zentrum {lat:.6f}, {lon:.6f}&quot;
+    vals = (lo, (lo + hi) / 2, hi)
+    leg = ("<div style='font:12px monospace;display:flex;"
+           "justify-content:space-between'><span>%.1f</span>"
+           "<span>%.1f</span><span>%.1f</span></div>") % vals
+    st.markdown(leg + gradient_html(palette), unsafe_allow_html=True)
+info = "Zentrum %.6f, %.6f" % (lat, lon)
 if masked_pct is not None:
-info += f&quot; · {masked_pct:.0f} % als Siedlung/Wasser ausgeblendet&quot;
-elif raw and raw[&quot;kind&quot;] == &quot;sat&quot; and hide_built and raw.get(&quot;wc&quot;) is None:
-info += &quot; · ⚠️ Landbedeckung nicht verfügbar – kein Filter aktiv&quot;
-st.caption(info + &quot; · Daten: Copernicus Sentinel-2 &amp; DEM GLO-30, © ESA WorldCover
-(Microsoft Planetary &quot;
-&quot;Computer) · Ortssuche: © OpenStreetMap-Mitwirkende&quot;)
-# ═════════════════════════════════════════════ Gipfel-Tab
-(Ergebnisse &amp; Export)
-with t_g:
-if G is None:
-st.info(&quot;Noch kein Scan – Ort suchen und scannen oder Voreinstellung wählen.&quot;)
-else:
-W, S, E, N = raw[&quot;bbox&quot;]
-km2 = (E - W) * 111.32 * math.cos(math.radians((S + N) / 2)) * (N - S) * 111.32
-a1, a2, a3 = st.columns(3)
-a1.metric(&quot;Ø&quot;, f&quot;{np.nanmean(G):.1f}&quot;)
-a2.metric(&quot;Max.&quot;, f&quot;{np.nanmax(G):.1f}&quot;)
-a3.metric(&quot;Fläche&quot;, f&quot;{km2:.2f} km²&quot;)
-st.markdown(f&quot;**Erkannte Anomaliespitzen ({len(objs)})**&quot;)
-if focus:
-st.button(&quot;↩️ Gesamtansicht&quot;, on_click=set_focus, args=(None, None),
-use_container_width=True)
-for _, o in objs.iterrows():
-hgt = f&quot; · {o[&#39;Höhe m&#39;]:.0f} m ü. M.&quot; if np.isfinite(o[&quot;Höhe m&quot;]) else &quot;&quot;
-st.button(f&quot;**{o.ID} · Peak Focus** — {o[&#39;Index&#39;]:.1f}{hgt} \n{o.Lat:.6f}, {o.Lon:.6f}&quot;,
-key=f&quot;pk_{o.ID}&quot;, on_click=set_focus, args=(o.Lat, o.Lon),
-use_container_width=True)
-st.divider()
-st.markdown(&quot;**�� Export – z. B. für deine LiDAR-App**&quot;)
-e1, e2 = st.columns(2)
+    info += " · %.0f Prozent als Siedlung/Wasser ausgeblendet" % masked_pct
+st.caption(info + " · Daten: Copernicus Sentinel-2, Copernicus DEM, "
+           "ESA WorldCover (Microsoft Planetary Computer) · "
+           "Ortssuche: OpenStreetMap")
 
-what = e1.selectbox(&quot;Inhalt&quot;, [&quot;Gipfelpunkte&quot;, &quot;Heatmap-Raster&quot;])
-fmt = e2.selectbox(&quot;Format&quot;, [&quot;XYZ&quot;, &quot;TXT&quot;, &quot;CSV&quot;] + ([&quot;KML&quot;, &quot;GPX&quot;] if what ==
-&quot;Gipfelpunkte&quot; else []))
-crs_opt, zval = CRS_OPTS[0], &quot;Geländehöhe (m)&quot;
-if fmt in (&quot;XYZ&quot;, &quot;TXT&quot;, &quot;CSV&quot;):
-crs_opt = st.selectbox(&quot;Koordinatensystem&quot;, CRS_OPTS)
-zval = st.radio(&quot;Z-Wert&quot;, [&quot;Geländehöhe (m)&quot;, &quot;Anomalie-Index&quot;], horizontal=True)
-else:
-st.caption(&quot;KML/GPX verwenden immer WGS84 (Standard für Google Earth &amp; GPS).&quot;)
-try:
-data, fname, mime = build_export(objs, G, dem_s, raw[&quot;bbox&quot;], what, fmt, crs_opt, zval)
-st.download_button(f&quot;⬇️ {fname}&quot;, data, fname, mime, use_container_width=True)
-except Exception as e:
-st.warning(f&quot;Export nicht möglich: {e}&quot;)
-if raw.get(&quot;scenes&quot;):
-st.caption(&quot;Verwendete Satellitenszenen&quot;)
-st.dataframe(pd.DataFrame(raw[&quot;scenes&quot;]), hide_index=True)
+with t_g:
+    if G is None:
+        st.info("Noch kein Scan. Ort suchen und scannen oder "
+                "Beispielort wählen.")
+    else:
+        W, S, E, N = raw["bbox"]
+        kx = (E - W) * 111.32 * math.cos(math.radians((S + N) / 2))
+        km2 = kx * (N - S) * 111.32
+        a1, a2, a3 = st.columns(3)
+        a1.metric("Mittel", "%.1f" % np.nanmean(G))
+        a2.metric("Max.", "%.1f" % np.nanmax(G))
+        a3.metric("Fläche", "%.2f km²" % km2)
+        st.markdown("**Erkannte Anomaliespitzen (%d)**" % len(objs))
+        if focus:
+            st.button("↩️ Gesamtansicht", on_click=set_focus,
+                      args=(None, None), use_container_width=True)
+        for _, o in objs.iterrows():
+            hg = ""
+            if np.isfinite(o["Höhe m"]):
+                hg = " · %.0f m ü. M." % o["Höhe m"]
+            lbl = "**%s** - Index %.1f%s  \n%.6f, %.6f" % (
+                o["ID"], o["Index"], hg, o["Lat"], o["Lon"])
+            st.button(lbl, key="pk_" + o["ID"], on_click=set_focus,
+                      args=(o["Lat"], o["Lon"]),
+                      use_container_width=True)
+        st.divider()
+        st.markdown("**📤 Export (z. B. für deine LiDAR-App)**")
+        e1, e2 = st.columns(2)
+        what = e1.selectbox("Inhalt", ["Gipfelpunkte", "Heatmap-Raster"])
+        fmts = ["XYZ", "TXT", "CSV"]
+        if what == "Gipfelpunkte":
+            fmts = fmts + ["KML", "GPX"]
+        fmt = e2.selectbox("Format", fmts)
+        crs_opt = CRS_OPTS[0]
+        zval = "Geländehöhe (m)"
+        if fmt in ("XYZ", "TXT", "CSV"):
+            crs_opt = st.selectbox("Koordinatensystem", CRS_OPTS)
+            zval = st.radio("Z-Wert",
+                            ["Geländehöhe (m)", "Anomalie-Index"],
+                            horizontal=True)
+        else:
+            st.caption("KML und GPX verwenden immer WGS84.")
+        try:
+            data, fname, mime = build_export(
+                objs, G, dem_s, raw["bbox"], what, fmt, crs_opt, zval)
+            st.download_button("⬇️ " + fname, data, fname, mime,
+                               use_container_width=True)
+        except Exception as e:
+            st.warning("Export nicht möglich: %s" % e)
+        if raw.get("scenes"):
+            st.caption("Verwendete Satellitenszenen")
+            st.dataframe(pd.DataFrame(raw["scenes"]), hide_index=True)
+
