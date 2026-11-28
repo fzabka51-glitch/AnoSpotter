@@ -2,6 +2,7 @@ import datetime as dt
 import json
 import math
 import os
+import pathlib
 import re
 import urllib.parse
 import urllib.request
@@ -16,7 +17,7 @@ import planetary_computer as pc
 import pystac_client
 import rasterio
 import streamlit as st
-from folium.plugins import MousePosition
+from folium.plugins import Fullscreen, MousePosition
 from matplotlib.colors import LinearSegmentedColormap
 from rasterio.enums import Resampling
 from rasterio.transform import from_bounds
@@ -25,11 +26,69 @@ from rasterio.warp import transform as rio_transform
 from scipy import ndimage
 from scipy.interpolate import griddata
 from streamlit_folium import st_folium
+from streamlit_js_eval import get_geolocation, streamlit_js_eval
 
 os.environ["GDAL_DISABLE_READDIR_ON_OPEN"] = "EMPTY_DIR"
 os.environ["GDAL_HTTP_MERGE_CONSECUTIVE_RANGES"] = "YES"
 st.set_page_config(page_title="TerraScan privat", page_icon="🛰️",
-                   layout="wide")
+                   layout="wide", initial_sidebar_state="expanded")
+
+BG = "#0b1220"
+THEME = "\n".join([
+    "[theme]",
+    'base = "dark"',
+    'primaryColor = "#1e9bff"',
+    'backgroundColor = "#0b1220"',
+    'secondaryBackgroundColor = "#111a2e"',
+    'textColor = "#e6edf7"',
+    "",
+])
+
+
+def write_theme():
+    here = globals().get("__file__", "app.py")
+    dirs = {pathlib.Path.cwd(), pathlib.Path(here).resolve().parent}
+    for d in dirs:
+        try:
+            p = d / ".streamlit" / "config.toml"
+            if p.exists() and p.read_text() == THEME:
+                continue
+            p.parent.mkdir(exist_ok=True)
+            p.write_text(THEME)
+        except Exception:
+            pass
+
+
+write_theme()
+
+CSS = "\n".join([
+    "<style>",
+    ".block-container {padding: 2.8rem 1rem 0 1rem !important;",
+    "  max-width: 100% !important;}",
+    "[data-testid='stHeader'] {background: transparent;}",
+    "footer {display: none;}",
+    ".stApp {background: #0b1220; color: #e6edf7;}",
+    "[data-testid='stSidebar'] {background: #0f172a;",
+    "  border-right: 1px solid #1e293b;}",
+    "h1, h2, h3, p, label, li {color: #e6edf7;}",
+    "input, textarea {background: #111a2e !important;",
+    "  color: #e6edf7 !important;}",
+    "div[data-baseweb='select'] > div {background: #111a2e !important;",
+    "  border-color: #1e293b !important; color: #e6edf7 !important;}",
+    "div[data-baseweb='input'], div[data-baseweb='base-input'] {",
+    "  background: #111a2e !important; border-color: #1e293b !important;}",
+    ".stButton button, .stDownloadButton button {",
+    "  background: #111a2e; color: #e6edf7;",
+    "  border: 1px solid #1e293b;}",
+    ".stButton button:hover {border-color: #1e9bff; color: #ffffff;}",
+    ".stButton button[kind='primary'] {background: #1e9bff;",
+    "  border: none; color: #ffffff;}",
+    "[data-testid='stExpander'] details {background: #0f172a;",
+    "  border-color: #1e293b;}",
+    "iframe {border-radius: 8px;}",
+    "</style>",
+])
+st.markdown(CSS, unsafe_allow_html=True)
 
 PRESETS = {
     "Schweiz - Augusta Raurica": (47.5339, 7.7220, 400,
@@ -66,15 +125,16 @@ NOMI = "https://nominatim.openstreetmap.org/search"
 BANDS = ["B02", "B03", "B04", "B08", "B11", "B12"]
 EPS = 1e-6
 AG = "https://server.arcgisonline.com/ArcGIS/rest/services/"
-ESRI = (AG + "World_Imagery/MapServer/tile/{z}/{y}/{x}", "Tiles © Esri")
-LBL = (AG + "Reference/World_Boundaries_and_Places/MapServer/tile/"
-       "{z}/{y}/{x}", "Esri Labels")
-TOPO = ("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
-        "© OpenTopoMap")
-OSM = ("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-       "© OpenStreetMap")
-BASEMAPS = {"Hybrid": [ESRI, LBL], "Satellit": [ESRI],
-            "Terrain": [TOPO], "Strasse": [OSM]}
+ESRI_URL = AG + "World_Imagery/MapServer/tile/{z}/{y}/{x}"
+LBL_URL = (AG + "Reference/World_Boundaries_and_Places/MapServer/"
+           "tile/{z}/{y}/{x}")
+BASE_LAYERS = [
+    ("Satellit", ESRI_URL, "Tiles © Esri", 18),
+    ("Terrain", "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+     "© OpenTopoMap", 17),
+    ("Strasse", "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+     "© OpenStreetMap", 19),
+]
 
 
 def parse_coords(t):
@@ -356,6 +416,17 @@ def contour_lines(G, bbox, levels):
     return out
 
 
+def value_at(G, bbox, la, lo):
+    W, S, E, N = bbox
+    if not (W <= lo <= E and S <= la <= N):
+        return None
+    h, w = G.shape
+    r = min(int((N - la) / (N - S) * h), h - 1)
+    c = min(int((lo - W) / (E - W) * w), w - 1)
+    v = G[r, c]
+    return float(v) if np.isfinite(v) else None
+
+
 def cmap(name):
     return LinearSegmentedColormap.from_list(name, PALETTES[name])
 
@@ -373,13 +444,24 @@ def gradient_html(name, h=10):
             "background:linear-gradient(90deg,%s)'></div>") % (h, stops)
 
 
+def legend_html(name, lo, hi):
+    return ("<div style='display:flex;align-items:center;gap:8px;"
+            "font:12px monospace;color:#e6edf7'><span>%.1f</span>"
+            "<div style='flex:1'>%s</div><span>%.1f</span></div>") % (
+                lo, gradient_html(name), hi)
+
+
 def sat_image(b, kind):
     if kind == "Echtfarben":
         arr = [b["B04"], b["B03"], b["B02"]]
+    else:
+        arr = [b["B08"], b["B04"], b["B03"]]
+    step = max(1, arr[0].shape[0] // 600)
+    arr = [a[::step, ::step] for a in arr]
+    if kind == "Echtfarben":
         lim = tuple(np.nanpercentile(np.stack(arr), [2, 98]))
         lims = [lim, lim, lim]
     else:
-        arr = [b["B08"], b["B04"], b["B03"]]
         lims = [tuple(np.nanpercentile(a, [2, 98])) for a in arr]
     chans = [np.clip((a - l0) / (l1 - l0 + EPS), 0, 1)
              for a, (l0, l1) in zip(arr, lims)]
@@ -597,49 +679,20 @@ def build_3d(G, dem, objs, bbox, pal, cut, hi, mode, view, sep, qs, zex):
     asp = dict(x=1, y=max(1 - y[-1], 0.1), z=0.25 * zex * zmax)
     fig = go.Figure(tr)
     fig.update_layout(
-        height=620, showlegend=False, paper_bgcolor="#070b12",
+        showlegend=False, paper_bgcolor=BG,
         uirevision=view, margin=dict(l=0, r=0, t=0, b=0),
         scene=dict(xaxis=dict(visible=False), yaxis=dict(visible=False),
                    zaxis=dict(visible=False, range=[0, zmax]),
-                   bgcolor="#070b12", camera=cams[view],
+                   bgcolor=BG, camera=cams[view],
                    aspectmode="manual", aspectratio=asp))
     return fig
-
-
-@st.dialog("🧊 TerraScan 3D-Strukturmodell", width="large")
-def show_3d(G, dem, objs, bbox, pal, cut, hi):
-    c1, c2 = st.columns(2)
-    mode = c1.segmented_control(
-        "Modus", ["Geschichtet", "Untergrund", "Relief", "Drahtmodell"],
-        default="Geschichtet", key="m3d") or "Geschichtet"
-    view = c2.segmented_control(
-        "Ansicht", ["Isometrisch", "Abschnitt", "Draufsicht", "Darunter"],
-        default="Isometrisch", key="v3d") or "Isometrisch"
-    s1, s2, s3 = st.columns(3)
-    sep = s1.slider("Schichttrennung", 0.5, 3.0, 1.4, 0.1, key="sep3d")
-    qs = s2.slider("Querschnitt %", 10, 100, 100, 5, key="qs3d")
-    zex = s3.slider("Z-Überhöhung", 0.2, 3.0, 1.1, 0.1, key="zx3d")
-    info = "%s · Index %.0f bis %.0f · %d Gipfel" % (
-        pal, cut, hi, len(objs))
-    if dem is not None:
-        span = np.nanmax(dem) - np.nanmin(dem)
-        info += " · Höhenspanne %.0f m" % span
-    st.caption(info)
-    fig = build_3d(G, dem, objs, bbox, pal, cut, hi, mode, view, sep,
-                   qs, zex)
-    cfg = {"displaylogo": False,
-           "toImageButtonOptions": {"format": "png", "scale": 2,
-                                    "filename": "terrascan_3d"}}
-    st.plotly_chart(fig, use_container_width=True, config=cfg)
-    st.caption("PNG: Kamera-Symbol oben rechts. Untergrundkörper sind "
-               "schematisch, keine gemessene Tiefe.")
 
 
 DEFAULTS = dict(lat=47.5339, lon=7.7220, radius=350,
                 profile="Mischstruktur", raw=None, gps=False,
                 last_click=None, pending=None, focus=None,
                 map_center=None, scan_now=False, hits=[], map_ver=0,
-                zoom=15)
+                zoom=15, view3d=False)
 for key, val in DEFAULTS.items():
     if key not in st.session_state:
         st.session_state[key] = val
@@ -660,6 +713,7 @@ def jump(la, lo, zoom=16):
     st.session_state.zoom = zoom
     st.session_state.raw = None
     st.session_state.focus = None
+    st.session_state.view3d = False
     bump_map()
     if st.session_state.get("auto_scan"):
         st.session_state.scan_now = True
@@ -710,6 +764,7 @@ def use_preset(name):
     st.session_state.radius = rad
     st.session_state.profile = prof
     st.session_state.focus = None
+    st.session_state.view3d = False
     st.session_state.scan_now = True
     bump_map()
 
@@ -719,6 +774,7 @@ def set_focus(la, lo):
         st.session_state.focus = None
     else:
         st.session_state.focus = (la, lo)
+    st.session_state.view3d = False
     bump_map()
 
 
@@ -729,10 +785,15 @@ def scan_here():
     st.session_state.scan_now = True
 
 
+def toggle3d():
+    st.session_state.view3d = not st.session_state.view3d
+    bump_map()
+
+
 scan = False
 upl = None
 with st.sidebar:
-    st.markdown("## 🛰️ TerraScan privat")
+    st.markdown("### 🛰️ TerraScan privat")
     t_k, t_h, t_g = st.tabs(["📍 Koordinaten", "🔥 Heatmap", "⛰️ Gipfel"])
     with t_k:
         st.text_input("🔎 Ortssuche weltweit (Enter drücken)",
@@ -776,16 +837,11 @@ with st.sidebar:
         if c6.button("📡 Mein GPS", use_container_width=True):
             st.session_state.gps = True
     with t_h:
+        st.caption("Ebenen (Heatmap, Konturen, Gipfel, Sentinel-Bild, "
+                   "Kartentyp) schaltest du direkt auf der Karte: "
+                   "Ebenen-Symbol oben rechts.")
         hide_built = st.toggle("🏘️ Siedlungen und Wasser ausblenden",
                                True, help="ESA WorldCover, plus 20 m Rand")
-        sat_view = st.selectbox("🛰️ Satellitenbild zum Vergleich",
-                                ["Aus", "Echtfarben", "Falschfarben"])
-        c1, c2 = st.columns(2)
-        show_heat = c1.toggle("Wärmeschicht", True)
-        show_cont = c2.toggle("Konturen", True)
-        c3, c4 = st.columns(2)
-        show_lbl = c3.toggle("Konturetiketten", False)
-        show_pins = c4.toggle("Spitzenstifte", True)
         palette = st.selectbox("Farbpalette", list(PALETTES))
         st.markdown(gradient_html(palette), unsafe_allow_html=True)
         transp = st.slider("Hintergrundtransparenz-Grenze %", 0, 90, 28)
@@ -812,9 +868,18 @@ with st.sidebar:
                       use_container_width=True)
         thr = st.slider("Gipfel-Schwelle (Index)", 60, 250, 100,
                         help="100 entspricht 2 Sigma Abweichung")
+    st.caption("Daten: Copernicus Sentinel-2, Copernicus DEM, "
+               "ESA WorldCover (Microsoft Planetary Computer) · "
+               "Karten: Esri, OpenTopoMap, OpenStreetMap")
+    vh_raw = streamlit_js_eval(js_expressions="window.parent.innerHeight",
+                               key="vh")
+
+try:
+    vh = int(vh_raw) if vh_raw else 850
+except (TypeError, ValueError):
+    vh = 850
 
 if st.session_state.gps:
-    from streamlit_js_eval import get_geolocation
     loc = get_geolocation()
     if loc and "coords" in loc:
         st.session_state.pending = (loc["coords"]["latitude"],
@@ -891,74 +956,113 @@ if raw:
         st.error("Analyse-Fehler: %s" % e)
         G = None
 
-top = st.columns([3, 1.3, 1.1])
-base = top[0].radio("Karte", list(BASEMAPS), horizontal=True,
-                    label_visibility="collapsed")
-top[1].button("🎯 Diesen Bereich scannen", on_click=scan_here,
-              use_container_width=True)
-if top[2].button("🧊 3D-Oberfläche", type="primary",
-                 use_container_width=True):
-    if G is None:
-        st.toast("Bitte zuerst scannen", icon="ℹ️")
-    else:
-        show_3d(G, dem_s, objs, raw["bbox"], palette, cut, hi)
+show3d = st.session_state.view3d and G is not None
+top = st.columns([4.2, 1.4, 1.3])
+info_box = top[0].empty()
+top[1].button("🎯 Bereich scannen", on_click=scan_here,
+              use_container_width=True, disabled=show3d)
+lbl3d = "🗺️ Zur Karte" if show3d else "🧊 3D-Oberfläche"
+top[2].button(lbl3d, type="primary", on_click=toggle3d,
+              disabled=G is None, use_container_width=True)
 
-focus = st.session_state.focus
-center = list(focus) if focus else [lat, lon]
-zoom = 19 if focus else st.session_state.zoom
-m = folium.Map(location=center, zoom_start=zoom, tiles=None,
-               max_zoom=21, control_scale=True)
-for url, attr in BASEMAPS[base]:
-    folium.TileLayer(url, attr=attr, max_zoom=21,
-                     max_native_zoom=18).add_to(m)
-MousePosition(position="bottomleft", separator=", ",
-              num_digits=6).add_to(m)
-
-bounds = None
-if raw:
-    W, S, E, N = raw["bbox"]
-    bounds = [[S, W], [N, E]]
-    if sat_view != "Aus" and raw["kind"] == "sat":
-        img = sat_image(raw["bands"], sat_view)
-        folium.raster_layers.ImageOverlay(img, bounds).add_to(m)
+info = "Zentrum %.6f, %.6f" % (lat, lon)
 if G is not None:
-    if show_heat:
+    info += " · %d Gipfel" % len(objs)
+if masked_pct is not None:
+    info += " · %.0f%% Siedlung/Wasser ausgeblendet" % masked_pct
+
+if show3d:
+    c1, c2, c3, c4, c5 = st.columns([2.3, 2.3, 1, 1, 1])
+    mode3 = c1.segmented_control(
+        "Modus", ["Geschichtet", "Untergrund", "Relief", "Drahtmodell"],
+        default="Geschichtet", key="m3d") or "Geschichtet"
+    view3 = c2.segmented_control(
+        "Ansicht", ["Isometrisch", "Abschnitt", "Draufsicht", "Darunter"],
+        default="Isometrisch", key="v3d") or "Isometrisch"
+    sep = c3.slider("Schichttrennung", 0.5, 3.0, 1.4, 0.1, key="sep3d")
+    qs = c4.slider("Querschnitt %", 10, 100, 100, 5, key="qs3d")
+    zex = c5.slider("Z-Überhöhung", 0.2, 3.0, 1.1, 0.1, key="zx3d")
+    fig = build_3d(G, dem_s, objs, raw["bbox"], palette, cut, hi,
+                   mode3, view3, sep, qs, zex)
+    fig.update_layout(height=max(450, vh - 190))
+    cfg = {"displaylogo": False,
+           "toImageButtonOptions": {"format": "png", "scale": 2,
+                                    "filename": "terrascan_3d"}}
+    st.plotly_chart(fig, use_container_width=True, config=cfg)
+    if dem_s is not None:
+        span = np.nanmax(dem_s) - np.nanmin(dem_s)
+        info += " · Höhenspanne %.0f m" % span
+    info += (" · Untergrundkörper schematisch, keine gemessene Tiefe"
+             " · PNG: Kamera-Symbol oben rechts im Modell")
+else:
+    focus = st.session_state.focus
+    center = list(focus) if focus else [lat, lon]
+    zoom = 19 if focus else st.session_state.zoom
+    m = folium.Map(location=center, zoom_start=zoom, tiles=None,
+                   max_zoom=21, control_scale=True)
+    for nm, url, attr, mnz in BASE_LAYERS:
+        folium.TileLayer(url, attr=attr, name=nm, max_zoom=21,
+                         max_native_zoom=mnz).add_to(m)
+    folium.TileLayer(LBL_URL, attr="Esri", name="Beschriftungen",
+                     overlay=True, control=True, max_zoom=21,
+                     max_native_zoom=18).add_to(m)
+    bounds = None
+    if raw:
+        W, S, E, N = raw["bbox"]
+        bounds = [[S, W], [N, E]]
+        if raw["kind"] == "sat":
+            for kind in ("Echtfarben", "Falschfarben"):
+                fg = folium.FeatureGroup("Sentinel-2 " + kind,
+                                         show=False)
+                folium.raster_layers.ImageOverlay(
+                    sat_image(raw["bands"], kind), bounds).add_to(fg)
+                fg.add_to(m)
+    if G is not None:
+        fg_heat = folium.FeatureGroup("Heatmap")
         norm = np.clip((G - lo) / (hi - lo), 0, 1)
         rgba = cmap(palette)(np.nan_to_num(norm))
         rgba[..., 3] = np.isfinite(G) & (G >= cut)
         img = (rgba * 255).astype(np.uint8)
         folium.raster_layers.ImageOverlay(
-            img, bounds, opacity=opacity / 100).add_to(m)
-    if show_cont or show_lbl:
+            img, bounds, opacity=opacity / 100).add_to(fg_heat)
+        fg_heat.add_to(m)
         levels = np.linspace(cut, hi, n_levels + 2)[1:-1]
         lines = contour_lines(G, raw["bbox"], levels)
-        if show_cont:
-            for lv, seg in lines:
-                folium.PolyLine(seg[:, ::-1].tolist(), color="#e2f3ff",
-                                weight=1, opacity=0.75).add_to(m)
-        if show_lbl:
-            best = {}
-            for lv, seg in lines:
-                if len(seg) > len(best.get(lv, [])):
-                    best[lv] = seg
-            for lv, seg in best.items():
-                p = seg[len(seg) // 2]
-                lbl = ("<div style='color:#fff;font:10px monospace;"
-                       "text-shadow:0 0 3px #000'>%.0f</div>") % lv
-                folium.Marker([p[1], p[0]], icon=folium.DivIcon(
-                    html=lbl, icon_size=(40, 14),
-                    icon_anchor=(20, 7))).add_to(m)
-    if raw["kind"] == "sat":
-        folium.Circle([(S + N) / 2, (W + E) / 2], radius=raw["radius"],
-                      color="#00e5ff", weight=1, fill=False,
-                      dash_array="6").add_to(m)
-    if show_pins:
+        fg_cont = folium.FeatureGroup("Konturen")
+        for lv, seg in lines:
+            folium.PolyLine(seg[:, ::-1].tolist(), color="#e2f3ff",
+                            weight=1, opacity=0.75).add_to(fg_cont)
+        fg_cont.add_to(m)
+        fg_lbl = folium.FeatureGroup("Konturwerte", show=False)
+        best = {}
+        for lv, seg in lines:
+            if len(seg) > len(best.get(lv, [])):
+                best[lv] = seg
+        for lv, seg in best.items():
+            p = seg[len(seg) // 2]
+            lbl = ("<div style='color:#fff;font:10px monospace;"
+                   "text-shadow:0 0 3px #000'>%.0f</div>") % lv
+            folium.Marker([p[1], p[0]], icon=folium.DivIcon(
+                html=lbl, icon_size=(40, 14),
+                icon_anchor=(20, 7))).add_to(fg_lbl)
+        fg_lbl.add_to(m)
+        if raw["kind"] == "sat":
+            folium.Circle([(S + N) / 2, (W + E) / 2],
+                          radius=raw["radius"], color="#00e5ff",
+                          weight=1, fill=False,
+                          dash_array="6").add_to(m)
+        fg_pins = folium.FeatureGroup("Gipfel")
         for _, r in objs.iterrows():
             tip = "%s · Index %.1f" % (r["ID"], r["Index"])
-            folium.CircleMarker([r["Lat"], r["Lon"]], radius=4,
-                                color="white", weight=1, fill=True,
-                                fill_color="#ff2d55", fill_opacity=1,
-                                tooltip=tip).add_to(m)
+            pop = ("<b>%s</b><br>Index %.1f<br>%.6f, %.6f<br>"
+                   "<a href='%s' target='_blank'>In Google Maps "
+                   "öffnen</a>") % (r["ID"], r["Index"], r["Lat"],
+                                    r["Lon"], r["Maps"])
+            folium.CircleMarker(
+                [r["Lat"], r["Lon"]], radius=5, color="white",
+                weight=1, fill=True, fill_color="#ff2d55",
+                fill_opacity=1, tooltip=tip,
+                popup=folium.Popup(pop, max_width=240)).add_to(fg_pins)
             lbl = ("<div style='background:rgba(0,0,0,.75);color:#fff;"
                    "font:11px monospace;padding:1px 5px;"
                    "border-radius:3px;display:inline-block;"
@@ -966,41 +1070,46 @@ if G is not None:
                        r["ID"], r["Index"])
             folium.Marker([r["Lat"], r["Lon"]], icon=folium.DivIcon(
                 html=lbl, icon_size=(110, 18),
-                icon_anchor=(-8, 18))).add_to(m)
-    if not focus:
-        m.fit_bounds(bounds)
-folium.Marker([lat, lon], tooltip="Scanpunkt",
-              icon=folium.Icon(icon="crosshairs", prefix="fa")).add_to(m)
+                icon_anchor=(-8, 18))).add_to(fg_pins)
+        fg_pins.add_to(m)
+        if not focus:
+            m.fit_bounds(bounds)
+    folium.Marker([lat, lon], tooltip="Scanpunkt",
+                  icon=folium.Icon(icon="crosshairs",
+                                   prefix="fa")).add_to(m)
+    folium.LayerControl(position="topright", collapsed=True).add_to(m)
+    Fullscreen(position="topleft", title="Vollbild",
+               title_cancel="Vollbild beenden").add_to(m)
+    MousePosition(position="bottomright", separator=", ",
+                  num_digits=6).add_to(m)
+    out = st_folium(m, height=max(420, vh - 100),
+                    use_container_width=True,
+                    returned_objects=["last_clicked", "center"],
+                    key="map_%d" % st.session_state.map_ver)
+    if out:
+        if out.get("center"):
+            st.session_state.map_center = (
+                round(out["center"]["lat"], 6),
+                round(out["center"]["lng"], 6))
+        if out.get("last_clicked"):
+            pt = (round(out["last_clicked"]["lat"], 6),
+                  round(out["last_clicked"]["lng"], 6))
+            if pt != st.session_state.last_click:
+                st.session_state.last_click = pt
+                if st.session_state.get("click_mode"):
+                    st.session_state.pending = pt
+                    bump_map()
+                    st.rerun()
+    lc = st.session_state.last_click
+    if lc and G is not None:
+        v = value_at(G, raw["bbox"], lc[0], lc[1])
+        if v is not None:
+            info += " · Klick %.5f, %.5f: Index %.1f" % (lc[0], lc[1], v)
 
-out = st_folium(m, height=640, use_container_width=True,
-                returned_objects=["last_clicked", "center"],
-                key="map_%d" % st.session_state.map_ver)
-if out:
-    if out.get("center"):
-        st.session_state.map_center = (round(out["center"]["lat"], 6),
-                                       round(out["center"]["lng"], 6))
-    if out.get("last_clicked"):
-        pt = (round(out["last_clicked"]["lat"], 6),
-              round(out["last_clicked"]["lng"], 6))
-        if pt != st.session_state.last_click:
-            st.session_state.last_click = pt
-            if st.session_state.get("click_mode"):
-                st.session_state.pending = pt
-                bump_map()
-                st.rerun()
-
-if G is not None:
-    vals = (lo, (lo + hi) / 2, hi)
-    leg = ("<div style='font:12px monospace;display:flex;"
-           "justify-content:space-between'><span>%.1f</span>"
-           "<span>%.1f</span><span>%.1f</span></div>") % vals
-    st.markdown(leg + gradient_html(palette), unsafe_allow_html=True)
-info = "Zentrum %.6f, %.6f" % (lat, lon)
-if masked_pct is not None:
-    info += " · %.0f Prozent als Siedlung/Wasser ausgeblendet" % masked_pct
-st.caption(info + " · Daten: Copernicus Sentinel-2, Copernicus DEM, "
-           "ESA WorldCover (Microsoft Planetary Computer) · "
-           "Ortssuche: OpenStreetMap")
+leg = legend_html(palette, lo, hi) if G is not None else ""
+info_box.markdown(leg + "<div style='font-size:12px;color:#94a3b8;"
+                  "margin-top:2px'>" + info + "</div>",
+                  unsafe_allow_html=True)
 
 with t_g:
     if G is None:
@@ -1015,7 +1124,7 @@ with t_g:
         a2.metric("Max.", "%.1f" % np.nanmax(G))
         a3.metric("Fläche", "%.2f km²" % km2)
         st.markdown("**Erkannte Anomaliespitzen (%d)**" % len(objs))
-        if focus:
+        if st.session_state.focus:
             st.button("↩️ Gesamtansicht", on_click=set_focus,
                       args=(None, None), use_container_width=True)
         for _, o in objs.iterrows():
