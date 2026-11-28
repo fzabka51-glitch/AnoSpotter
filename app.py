@@ -1,7 +1,8 @@
 # Starter: liest code.txt, repariert Zeichen, startet die App und zeigt Fehler klar an
 import html, pathlib, textwrap, traceback
 import streamlit as st
-
+if st.text_input("Bitte Passwort eingeben:", type="password") != "Spottergüri":
+    st.stop()
 
 name = bytes([99, 111, 100, 101, 46, 116, 120, 116]).decode()
 f = pathlib.Path(__file__).parent / name
