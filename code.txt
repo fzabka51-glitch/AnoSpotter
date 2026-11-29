@@ -389,17 +389,17 @@ PRESETS = {
     "TR - Göreme": (38.6435, 34.8285, 350, "mix"),
 }
 PALETTES = {
-    "Satellitenradar": ["#00c853", "#00b0ff", "#1a237e", "#0b0b0b",
+    "Kontrast": ["#00c853", "#00b0ff", "#1a237e", "#0b0b0b",
                         "#b71c1c", "#ff6d00", "#ffd54f", "#fff8e1"],
-    "Yilmaz Spektrum": ["#69f0ae", "#40c4ff", "#7c4dff", "#e040fb",
+    "Neon": ["#69f0ae", "#40c4ff", "#7c4dff", "#e040fb",
                         "#ff4081", "#ffd740"],
-    "Geologisch": ["#424242", "#8d6e63", "#ff8f00", "#c0ca33",
+    "Erde": ["#424242", "#8d6e63", "#ff8f00", "#c0ca33",
                    "#43a047", "#1e88e5"],
-    "Surfer Classic": ["#0d47a1", "#2196f3", "#00e5ff", "#76ff03",
+    "Regenbogen": ["#0d47a1", "#2196f3", "#00e5ff", "#76ff03",
                        "#ffeb3b", "#ff9800", "#f44336", "#ff80ab"],
     "Inferno": ["#000004", "#420a68", "#932667", "#dd513a", "#fca50a",
                 "#fcffa4"],
-    "Topo": ["#006064", "#4db6ac", "#f5f5dc", "#d7b98e",
+    "Gelände": ["#006064", "#4db6ac", "#f5f5dc", "#d7b98e",
              "#8d6e63", "#ffffff"],
     "Viridis": ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"],
 }
