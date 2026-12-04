@@ -27,6 +27,7 @@ from scipy import ndimage
 from scipy.interpolate import griddata
 from streamlit_folium import st_folium
 from streamlit_js_eval import get_geolocation, streamlit_js_eval
+from streamlit_searchbox import st_searchbox
 
 os.environ["GDAL_DISABLE_READDIR_ON_OPEN"] = "EMPTY_DIR"
 os.environ["GDAL_HTTP_MERGE_CONSECUTIVE_RANGES"] = "YES"
@@ -135,15 +136,14 @@ T = {
                   "📍 Coordenadas"),
     "tab_heat": ("🔥 Heatmap", "🔥 Heatmap", "🔥 Mapa de calor"),
     "tab_peaks": ("⛰️ Gipfel", "⛰️ Peaks", "⛰️ Picos"),
-    "search": ("🔎 Ortssuche weltweit (Enter)",
-               "🔎 Place search worldwide (Enter)",
-               "🔎 Buscar lugar en el mundo (Enter)"),
+    "search": ("🔎 Ortssuche weltweit", "🔎 Place search worldwide",
+               "🔎 Buscar lugar en el mundo"),
     "search_ph": ("z. B. Pompeji, Zermatt, Machu Picchu",
                   "e.g. Pompeii, Zermatt, Machu Picchu",
                   "p. ej. Pompeya, Zermatt, Machu Picchu"),
-    "auto_scan": ("Nach Suche direkt scannen",
-                  "Scan right after search",
-                  "Escanear tras la búsqueda"),
+    "place_hint": ("Ort eintippen (ab 3 Buchstaben), Treffer anklicken",
+                   "Type a place (3+ letters), click a hit",
+                   "Escribe un lugar (3+ letras), elige un resultado"),
     "mode": ("Generierungsmodus", "Generation mode", "Modo"),
     "sat": ("Satellitenscan", "Satellite scan", "Escaneo satelital"),
     "pts": ("Manuelle Punktdaten", "Manual point data",
@@ -162,12 +162,19 @@ T = {
     "moist": ("Bodenfeuchte", "Soil moisture", "Humedad del suelo"),
     "mineral": ("Mineralisch", "Mineral", "Mineral"),
     "micro": ("Mikrorelief", "Micro-relief", "Microrrelieve"),
-    "scan_btn": ("🔍 Go und Scan", "🔍 Go & Scan", "🔍 Escanear"),
+    "scan_btn": ("🔍 Scan starten", "🔍 Start scan", "🔍 Iniciar escaneo"),
+    "clear_scan": ("🗑️ Scan löschen", "🗑️ Clear scan",
+                   "🗑️ Borrar escaneo"),
+    "mark_hint": ("Klick auf die Karte setzt die Markierung. "
+                  "Der Scan nutzt immer die Markierung.",
+                  "A click on the map sets the marker. "
+                  "The scan always uses the marker.",
+                  "Un clic en el mapa fija el marcador. "
+                  "El escaneo usa siempre el marcador."),
+    "marker": ("Markierung", "Marker", "Marcador"),
     "csv_up": ("CSV mit lat, lon, value", "CSV with lat, lon, value",
                "CSV con lat, lon, value"),
     "template": ("📄 Vorlage", "📄 Template", "📄 Plantilla"),
-    "click_mode": ("Auf Karte wählen", "Pick on map",
-                   "Elegir en el mapa"),
     "gps": ("📡 Mein GPS", "📡 My GPS", "📡 Mi GPS"),
     "heat_hint": ("Ebenen (Heatmap, Konturen, Gipfel, Sentinel-Bild, "
                   "Kartentyp): Ebenen-Symbol oben rechts auf der Karte.",
@@ -262,8 +269,6 @@ T = {
     "coord_bad": ("Koordinaten nicht erkannt",
                   "Coordinates not recognised",
                   "Coordenadas no reconocidas"),
-    "scan_area": ("🎯 Bereich scannen", "🎯 Scan this area",
-                  "🎯 Escanear esta zona"),
     "view_map": ("🗺️ 2D", "🗺️ 2D", "🗺️ 2D"),
     "view_globe": ("🌐 3D-Karte", "🌐 3D map", "🌐 Mapa 3D"),
     "view_model": ("🧊 3D-Modell", "🧊 3D model", "🧊 Modelo 3D"),
@@ -278,7 +283,7 @@ T = {
                    "drag · Phone: two fingers",
                    "Girar e inclinar: botón derecho o Ctrl + "
                    "arrastrar · Móvil: dos dedos"),
-    "center": ("Zentrum", "Centre", "Centro"),
+    "center": ("Markierung", "Marker", "Marcador"),
     "n_peaks": ("Gipfel", "peaks", "picos"),
     "masked": ("Siedlung/Wasser ausgeblendet",
                "settlement/water hidden", "zona urbana/agua oculta"),
@@ -316,7 +321,7 @@ T = {
     "lyr_contv": ("Konturwerte", "Contour values",
                   "Valores de contorno"),
     "lyr_peaks": ("Gipfel", "Peaks", "Picos"),
-    "scanpoint": ("Scanpunkt", "Scan point", "Punto de escaneo"),
+    "scanpoint": ("Markierung", "Marker", "Marcador"),
     "gmaps": ("In Google Maps öffnen", "Open in Google Maps",
               "Abrir en Google Maps"),
     "fs": ("Vollbild", "Full screen", "Pantalla completa"),
@@ -324,12 +329,12 @@ T = {
              "Salir de pantalla completa"),
     "click": ("Klick", "Click", "Clic"),
     "idx": ("Index", "Index", "Índice"),
-    "no_scan": ("Noch kein Scan. Ort suchen und scannen oder "
-                "Beispielort wählen.",
-                "No scan yet. Search a place and scan, or pick an "
-                "example.",
-                "Aún no hay escaneo. Busca un lugar y escanea, o elige "
-                "un ejemplo."),
+    "no_scan": ("Noch kein Scan. Ort suchen, Markierung setzen und "
+                "Scan starten.",
+                "No scan yet. Search a place, set the marker and "
+                "start the scan.",
+                "Aún no hay escaneo. Busca un lugar, fija el marcador "
+                "y escanea."),
     "mean": ("Mittel", "Mean", "Media"),
     "max": ("Max.", "Max.", "Máx."),
     "area": ("Fläche", "Area", "Área"),
@@ -389,19 +394,19 @@ PRESETS = {
     "TR - Göreme": (38.6435, 34.8285, 350, "mix"),
 }
 PALETTES = {
-    "Kontrast": ["#00c853", "#00b0ff", "#1a237e", "#0b0b0b",
-                        "#b71c1c", "#ff6d00", "#ffd54f", "#fff8e1"],
-    "Neon": ["#69f0ae", "#40c4ff", "#7c4dff", "#e040fb",
-                        "#ff4081", "#ffd740"],
-    "Erde": ["#424242", "#8d6e63", "#ff8f00", "#c0ca33",
-                   "#43a047", "#1e88e5"],
-    "Regenbogen": ["#0d47a1", "#2196f3", "#00e5ff", "#76ff03",
-                       "#ffeb3b", "#ff9800", "#f44336", "#ff80ab"],
+    "Viridis": ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"],
     "Inferno": ["#000004", "#420a68", "#932667", "#dd513a", "#fca50a",
                 "#fcffa4"],
+    "Kontrast": ["#00c853", "#00b0ff", "#1a237e", "#0b0b0b",
+                 "#b71c1c", "#ff6d00", "#ffd54f", "#fff8e1"],
+    "Neon": ["#69f0ae", "#40c4ff", "#7c4dff", "#e040fb",
+             "#ff4081", "#ffd740"],
+    "Regenbogen": ["#0d47a1", "#2196f3", "#00e5ff", "#76ff03",
+                   "#ffeb3b", "#ff9800", "#f44336", "#ff80ab"],
+    "Erde": ["#424242", "#8d6e63", "#ff8f00", "#c0ca33",
+             "#43a047", "#1e88e5"],
     "Gelände": ["#006064", "#4db6ac", "#f5f5dc", "#d7b98e",
-             "#8d6e63", "#ffffff"],
-    "Viridis": ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"],
+                "#8d6e63", "#ffffff"],
 }
 PROFILES = ["mix", "veg", "moist", "mineral", "micro"]
 CRS_OPTS = ["wgs", "lv95", "utm"]
@@ -458,7 +463,7 @@ def parse_coords(t):
     return None
 
 
-@st.cache_data(show_spinner=False, ttl=86400, max_entries=200)
+@st.cache_data(show_spinner=False, ttl=86400, max_entries=300)
 def geocode(query, lang):
     qs = urllib.parse.urlencode({"q": query, "format": "jsonv2",
                                  "limit": 6, "accept-language": lang})
@@ -475,6 +480,18 @@ def geocode(query, lang):
         hits.append((d["display_name"], float(d["lat"]),
                      float(d["lon"]), zoom))
     return hits
+
+
+def place_options(term):
+    term = (term or "").strip()
+    if len(term) < 3:
+        return []
+    lang = (st.session_state.get("lang") or "DE").lower()
+    try:
+        hits = geocode(term, lang)
+    except Exception:
+        return []
+    return [(h[0], (h[1], h[2], h[3])) for h in hits]
 
 
 def read_window(href, bbox, n, rs=Resampling.bilinear):
@@ -712,6 +729,11 @@ def value_at(G, bbox, la, lo):
     c = min(int((lo - W) / (E - W) * w), w - 1)
     v = G[r, c]
     return float(v) if np.isfinite(v) else None
+
+
+def inside(bbox, la, lo):
+    W, S, E, N = bbox
+    return W <= lo <= E and S <= la <= N
 
 
 def cmap(name):
@@ -1039,9 +1061,11 @@ def build_3d(G, dem, objs, bbox, pal, cut, hi, mode, view, sep, qs, zex):
 
 
 DEFAULTS = dict(lat=47.5339, lon=7.7220, radius=350, profile="mix",
-                raw=None, gps=False, last_click=None, pending=None,
-                focus=None, map_center=None, scan_now=False, hits=[],
-                map_ver=0, zoom=15, view="map", view_prev="map",
+                gen_mode="sat", palette="Viridis", raw=None, gps=False,
+                last_click=None, pending=None, focus=None,
+                view_center=[47.5339, 7.7220], view_zoom=15,
+                map_ver=0, fit_pending=False, last_place=None,
+                scan_now=False, view="map", view_prev="map",
                 lang_prev="DE")
 for key, val in DEFAULTS.items():
     if key not in st.session_state:
@@ -1049,14 +1073,32 @@ for key, val in DEFAULTS.items():
 if st.session_state.profile not in PROFILES:
     st.session_state.profile = "mix"
 if st.session_state.pending:
-    pend = st.session_state.pending
-    st.session_state.lat = pend[0]
-    st.session_state.lon = pend[1]
+    p = st.session_state.pending
     st.session_state.pending = None
+    st.session_state.view_center = list(st.session_state.view_center)
+    st.session_state.lat = p[0]
+    st.session_state.lon = p[1]
 
 
 def bump_map():
     st.session_state.map_ver += 1
+
+
+def move_marker(la, lo, recenter=False, zoom=16):
+    ss = st.session_state
+    la, lo = float(la), float(lo)
+    ss.lat = la
+    ss.lon = lo
+    raw = ss.raw
+    if raw and raw.get("kind") == "sat":
+        if not inside(raw["bbox"], la, lo):
+            ss.raw = None
+            ss.fit_pending = False
+    if recenter:
+        ss.view_center = [la, lo]
+        ss.view_zoom = zoom
+        ss.focus = None
+        bump_map()
 
 
 def fix_lang():
@@ -1071,92 +1113,43 @@ def fix_view():
         st.session_state.view_prev = st.session_state.view
     else:
         st.session_state.view = st.session_state.view_prev
-    bump_map()
 
 
-def leave_model():
-    if st.session_state.get("view") == "model":
-        st.session_state.view = "map"
-        st.session_state.view_prev = "map"
-
-
-def jump(la, lo, zoom=16):
-    st.session_state.lat = float(la)
-    st.session_state.lon = float(lo)
-    st.session_state.zoom = zoom
-    st.session_state.raw = None
-    st.session_state.focus = None
-    leave_model()
-    bump_map()
-    if st.session_state.get("auto_scan"):
-        st.session_state.scan_now = True
-
-
-def on_search():
-    q = (st.session_state.get("search") or "").strip()
-    if not q:
-        return
-    st.session_state.hit_sel = 0
-    c = parse_coords(q)
-    if c:
-        st.session_state.hits = []
-        jump(c[0], c[1])
-        return
-    lang = (st.session_state.get("lang") or "DE").lower()
-    try:
-        hits = geocode(q, lang)
-    except Exception as e:
-        st.session_state.hits = []
-        st.toast("%s: %s" % (L("search_fail"), e), icon="⚠️")
-        return
-    st.session_state.hits = hits
-    if hits:
-        jump(hits[0][1], hits[0][2], hits[0][3])
-    else:
-        st.toast(L("not_found"), icon="⚠️")
-
-
-def on_hit():
-    i = st.session_state.get("hit_sel", 0)
-    if i < len(st.session_state.hits):
-        hit = st.session_state.hits[i]
-        jump(hit[1], hit[2], hit[3])
+def on_coords():
+    move_marker(st.session_state.lat, st.session_state.lon, True)
 
 
 def on_quick():
     c = parse_coords(st.session_state.quick)
     if c:
-        jump(c[0], c[1])
+        move_marker(c[0], c[1], True)
     else:
         st.toast(L("coord_bad"), icon="⚠️")
 
 
 def use_preset(name):
     la, lo, rad, prof = PRESETS[name]
-    st.session_state.lat = la
-    st.session_state.lon = lo
     st.session_state.radius = rad
     st.session_state.profile = prof
+    st.session_state.gen_mode = "sat"
     st.session_state.focus = None
-    leave_model()
+    move_marker(la, lo, True, 16)
     st.session_state.scan_now = True
-    bump_map()
 
 
 def set_focus(la, lo):
     if la is None:
         st.session_state.focus = None
+        st.session_state.fit_pending = True
     else:
         st.session_state.focus = (la, lo)
-    leave_model()
     bump_map()
 
 
-def scan_here():
-    if st.session_state.map_center:
-        st.session_state.lat = st.session_state.map_center[0]
-        st.session_state.lon = st.session_state.map_center[1]
-    st.session_state.scan_now = True
+def clear_scan():
+    st.session_state.raw = None
+    st.session_state.focus = None
+    st.session_state.fit_pending = False
 
 
 scan = False
@@ -1169,16 +1162,13 @@ with st.sidebar:
     t_k, t_h, t_g = st.tabs([L("tab_coord"), L("tab_heat"),
                              L("tab_peaks")])
     with t_k:
-        st.text_input(L("search"), key="search", on_change=on_search,
-                      placeholder=L("search_ph"))
-        hits = st.session_state.hits
-        if len(hits) > 1:
-            st.selectbox("Treffer", list(range(len(hits))),
-                         key="hit_sel", on_change=on_hit,
-                         label_visibility="collapsed",
-                         format_func=lambda i: hits[i][0])
-        st.toggle(L("auto_scan"), key="auto_scan")
-        st.divider()
+        st.markdown(L("search"))
+        sel = st_searchbox(place_options, key="place",
+                           placeholder=L("search_ph"))
+        if sel and sel != st.session_state.last_place:
+            st.session_state.last_place = sel
+            move_marker(sel[0], sel[1], True, sel[2])
+        st.caption(L("place_hint"))
         mode = st.radio(L("mode"), ["sat", "pts"], format_func=L,
                         horizontal=True, key="gen_mode")
         st.text_input(L("coords"), key="quick", on_change=on_quick,
@@ -1186,27 +1176,30 @@ with st.sidebar:
         c1, c2 = st.columns(2)
         c1.number_input(L("lat"), key="lat", min_value=-90.0,
                         max_value=90.0, step=0.0001, format="%.6f",
-                        on_change=bump_map)
+                        on_change=on_coords)
         c2.number_input(L("lon"), key="lon", min_value=-180.0,
                         max_value=180.0, step=0.0001, format="%.6f",
-                        on_change=bump_map)
+                        on_change=on_coords)
         if mode == "sat":
             c3, c4 = st.columns(2)
             c3.number_input(L("radius"), min_value=100,
                             max_value=5000, step=50, key="radius")
             c4.selectbox(L("profile"), PROFILES, format_func=L,
                          key="profile")
-            scan = st.button(L("scan_btn"), type="primary",
+            b1, b2 = st.columns(2)
+            scan = b1.button(L("scan_btn"), type="primary",
                              use_container_width=True)
+            if st.session_state.raw is not None:
+                b2.button(L("clear_scan"), on_click=clear_scan,
+                          use_container_width=True)
+            st.caption(L("mark_hint"))
         else:
             upl = st.file_uploader(L("csv_up"), type="csv",
                                    key="upl")
             st.download_button(L("template"),
                                "lat,lon,value\n47.5339,7.7220,12.5\n",
                                "template.csv")
-        c5, c6 = st.columns(2)
-        c5.toggle(L("click_mode"), key="click_mode")
-        if c6.button(L("gps"), use_container_width=True):
+        if st.button(L("gps"), use_container_width=True):
             st.session_state.gps = True
     with t_h:
         st.caption(L("heat_hint"))
@@ -1258,42 +1251,41 @@ if st.session_state.gps:
     loc = get_geolocation()
     if loc and "coords" in loc:
         st.session_state.pending = (loc["coords"]["latitude"],
-                                    loc["coords"]["longitude"])
+                                    loc["coords"]["longitude"], True)
         st.session_state.gps = False
-        bump_map()
         st.rerun()
     elif loc:
         st.warning(L("gps_fail"))
         st.session_state.gps = False
 
-lat = st.session_state.lat
-lon = st.session_state.lon
-radius = int(st.session_state.radius)
-profile = st.session_state.profile
-if scan or st.session_state.scan_now:
-    st.session_state.scan_now = False
-    st.session_state.focus = None
+ss = st.session_state
+lat = ss.lat
+lon = ss.lon
+radius = int(ss.radius)
+profile = ss.profile
+if scan or ss.scan_now:
+    ss.scan_now = False
+    ss.focus = None
     with st.spinner(L("loading")):
         try:
             b, dem, wc, sc, bbox = load_satellite(
                 round(lat, 5), round(lon, 5), radius, str(d_from),
                 str(d_to), max_cloud, n_scenes)
-            st.session_state.raw = dict(kind="sat", bands=b, dem=dem,
-                                        wc=wc, scenes=sc, bbox=bbox,
-                                        radius=radius)
-            bump_map()
+            ss.raw = dict(kind="sat", bands=b, dem=dem, wc=wc,
+                          scenes=sc, bbox=bbox, radius=radius)
+            ss.fit_pending = True
         except Exception as e:
             st.error("%s: %s" % (L("scan_fail"), tr_msg(e)))
 if mode == "pts" and upl is not None:
     try:
         pts = pd.read_csv(upl, sep=None, engine="python")
         g, bbox = grid_points(pts)
-        st.session_state.raw = dict(kind="pts", grid=g, bbox=bbox,
-                                    scenes=None)
+        ss.raw = dict(kind="pts", grid=g, bbox=bbox, scenes=None)
+        ss.fit_pending = True
     except Exception as e:
         st.error("%s: %s" % (L("csv_err"), tr_msg(e)))
 
-raw = st.session_state.raw
+raw = ss.raw
 G = None
 dem_s = None
 objs = pd.DataFrame()
@@ -1331,25 +1323,23 @@ if raw:
         st.error("%s: %s" % (L("ana_err"), tr_msg(e)))
         G = None
 
-top = st.columns([3.4, 2.4, 1.3])
+top = st.columns([4, 2])
 info_box = top[0].empty()
 top[1].segmented_control("view", VIEWS, key="view",
                          format_func=lambda k: L("view_" + k),
                          on_change=fix_view,
                          label_visibility="collapsed")
-view = st.session_state.get("view") or "map"
+view = ss.get("view") or "map"
 if view == "model" and G is None:
     st.toast(L("need_scan"), icon="ℹ️")
     view = "map"
-top[2].button(L("scan_area"), on_click=scan_here,
-              use_container_width=True, disabled=view != "map")
 
 info = "%s %.6f, %.6f" % (L("center"), lat, lon)
 if G is not None:
     info += " · %d %s" % (len(objs), L("n_peaks"))
 if masked_pct is not None:
     info += " · %.0f%% %s" % (masked_pct, L("masked"))
-focus = st.session_state.focus
+focus = ss.focus
 
 if view == "model":
     c1, c2, c3, c4, c5 = st.columns([2.3, 2.3, 1, 1, 1])
@@ -1381,20 +1371,21 @@ elif view == "globe":
     if focus:
         center = list(focus)
         gz = 17.0
-    elif raw and raw["kind"] == "sat":
+    elif raw:
         W, S, E, N = raw["bbox"]
         center = [(S + N) / 2, (W + E) / 2]
-        gz = zoom_for(center[0], raw["radius"])
+        gz = zoom_for(center[0], raw["radius"]) if raw[
+            "kind"] == "sat" else 14.0
     else:
         center = [lat, lon]
-        gz = float(st.session_state.zoom)
+        gz = float(ss.view_zoom)
     deck = build_globe(center, gz, raw, G, dem_s, objs, palette, cut,
                        lo, hi, terr, ex)
     st.pydeck_chart(deck, height=max(420, vh - 175),
                     use_container_width=True)
 else:
-    center = list(focus) if focus else [lat, lon]
-    zoom = 19 if focus else st.session_state.zoom
+    center = list(focus) if focus else list(ss.view_center)
+    zoom = 19 if focus else ss.view_zoom
     m = folium.Map(location=center, zoom_start=zoom, tiles=None,
                    max_zoom=21, control_scale=True)
     for nm, url, attr, mnz in BASE_LAYERS:
@@ -1442,11 +1433,6 @@ else:
                 html=lbl, icon_size=(40, 14),
                 icon_anchor=(20, 7))).add_to(fg_lbl)
         fg_lbl.add_to(m)
-        if raw["kind"] == "sat":
-            folium.Circle([(S + N) / 2, (W + E) / 2],
-                          radius=raw["radius"], color="#00e5ff",
-                          weight=1, fill=False,
-                          dash_array="6").add_to(m)
         fg_pins = folium.FeatureGroup(L("lyr_peaks"))
         for _, r in objs.iterrows():
             tip = "%s · %s %.1f" % (r["ID"], L("idx"), r["Index"])
@@ -1468,9 +1454,19 @@ else:
                 html=lbl, icon_size=(110, 18),
                 icon_anchor=(-8, 18))).add_to(fg_pins)
         fg_pins.add_to(m)
-        if not focus:
-            m.fit_bounds(bounds)
-    folium.Marker([lat, lon], tooltip=L("scanpoint"),
+    if raw is not None and raw["kind"] == "sat":
+        W, S, E, N = raw["bbox"]
+        folium.Circle([(S + N) / 2, (W + E) / 2],
+                      radius=raw["radius"], color="#00e5ff",
+                      weight=1, fill=False,
+                      dash_array="6").add_to(m)
+    elif raw is None and mode == "sat":
+        folium.Circle([lat, lon], radius=radius, color="#00e5ff",
+                      weight=1, fill=False, dash_array="6").add_to(m)
+    if bounds and ss.fit_pending and not focus:
+        m.fit_bounds(bounds)
+        ss.fit_pending = False
+    folium.Marker([lat, lon], tooltip=L("marker"),
                   icon=folium.Icon(icon="crosshairs",
                                    prefix="fa")).add_to(m)
     folium.LayerControl(position="topright", collapsed=True).add_to(m)
@@ -1478,27 +1474,23 @@ else:
                title_cancel=L("fs_x")).add_to(m)
     MousePosition(position="bottomright", separator=", ",
                   num_digits=6).add_to(m)
-    mkey = "map_%d_%d_%s" % (st.session_state.map_ver, vh,
-                             st.session_state.get("lang") or "DE")
     out = st_folium(m, height=max(420, vh - 110),
                     use_container_width=True,
-                    returned_objects=["last_clicked", "center"],
-                    key=mkey)
-    if out:
-        if out.get("center"):
-            st.session_state.map_center = (
-                round(out["center"]["lat"], 6),
-                round(out["center"]["lng"], 6))
-        if out.get("last_clicked"):
-            pt = (round(out["last_clicked"]["lat"], 6),
-                  round(out["last_clicked"]["lng"], 6))
-            if pt != st.session_state.last_click:
-                st.session_state.last_click = pt
-                if st.session_state.get("click_mode"):
-                    st.session_state.pending = pt
-                    bump_map()
-                    st.rerun()
-    lc = st.session_state.last_click
+                    returned_objects=["last_clicked", "center", "zoom"],
+                    key="map_%d" % ss.map_ver)
+    if out and out.get("last_clicked"):
+        pt = (round(out["last_clicked"]["lat"], 6),
+              round(out["last_clicked"]["lng"], 6))
+        if pt != ss.last_click:
+            ss.last_click = pt
+            if out.get("center"):
+                ss.view_center = [out["center"]["lat"],
+                                  out["center"]["lng"]]
+            if out.get("zoom"):
+                ss.view_zoom = int(out["zoom"])
+            ss.pending = (pt[0], pt[1], False)
+            st.rerun()
+    lc = ss.last_click
     if lc and G is not None:
         v = value_at(G, raw["bbox"], lc[0], lc[1])
         if v is not None:
@@ -1522,7 +1514,7 @@ with t_g:
         a2.metric(L("max"), "%.1f" % np.nanmax(G))
         a3.metric(L("area"), "%.2f km²" % km2)
         st.markdown(L("peaks_found") % len(objs))
-        if st.session_state.focus:
+        if ss.focus:
             st.button(L("overview"), on_click=set_focus,
                       args=(None, None), use_container_width=True)
         for _, o in objs.iterrows():
