@@ -387,7 +387,7 @@ PRESETS = {
     "GB - Stonehenge": (51.1789, -1.8262, 500, "veg"),
     "EG - Giza": (29.9792, 31.1342, 800, "micro"),
     "PE - Nazca": (-14.6920, -75.1490, 600, "mineral"),
-    "TR - Göreme": (38.6435, 34.8285, 350, "mix"),
+    "TR - Göbekli Tepe": (37.2231, 38.9222, 400, "mix"),
 }
 PALETTES = {
     "Viridis": ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"],
