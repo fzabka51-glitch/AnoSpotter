@@ -1066,7 +1066,7 @@ DEFAULTS = dict(lat=47.5339, lon=7.7220, radius=350, profile="mix",
                 view_center=[47.5339, 7.7220], view_zoom=15,
                 map_ver=0, fit_pending=False, last_place=None,
                 upl_id=None, scan_now=False, view="map",
-                view_prev="map", lang_prev="DE")
+                view_prev="map", lang_prev="DE", vh_px=0)
 for key, val in DEFAULTS.items():
     if key not in st.session_state:
         st.session_state[key] = val
@@ -1246,10 +1246,12 @@ with st.sidebar:
                                key="vh")
 
 try:
-    vh = int(vh_raw) if vh_raw else 850
+    vh_new = int(float(vh_raw)) if vh_raw else 0
 except (TypeError, ValueError):
-    vh = 850
-vh = int(round(vh / 50.0) * 50)
+    vh_new = 0
+if vh_new > 400:
+    st.session_state.vh_px = int(round(vh_new / 50.0) * 50)
+vh = st.session_state.vh_px or 900
 
 if st.session_state.gps:
     loc = get_geolocation()
