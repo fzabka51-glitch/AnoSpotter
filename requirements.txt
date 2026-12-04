@@ -1,7 +1,8 @@
-streamlit==1.50.0
+streamlit
 folium
 streamlit-folium
 streamlit-js-eval
+streamlit-searchbox
 pystac-client
 planetary-computer
 rasterio
@@ -11,3 +12,4 @@ pandas
 plotly
 matplotlib
 contourpy
+pydeck
