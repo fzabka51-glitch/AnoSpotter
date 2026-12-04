@@ -162,7 +162,8 @@ T = {
     "moist": ("Bodenfeuchte", "Soil moisture", "Humedad del suelo"),
     "mineral": ("Mineralisch", "Mineral", "Mineral"),
     "micro": ("Mikrorelief", "Micro-relief", "Microrrelieve"),
-    "scan_btn": ("🔍 Scan starten", "🔍 Start scan", "🔍 Iniciar escaneo"),
+    "scan_btn": ("🔍 Scan starten", "🔍 Start scan",
+                 "🔍 Iniciar escaneo"),
     "clear_scan": ("🗑️ Scan löschen", "🗑️ Clear scan",
                    "🗑️ Borrar escaneo"),
     "mark_hint": ("Klick auf die Karte setzt die Markierung. "
@@ -262,10 +263,6 @@ T = {
     "err_4pts": ("Mindestens 4 gültige Punkte nötig.",
                  "At least 4 valid points needed.",
                  "Se necesitan al menos 4 puntos válidos."),
-    "search_fail": ("Ortssuche fehlgeschlagen", "Place search failed",
-                    "Búsqueda fallida"),
-    "not_found": ("Ort nicht gefunden.", "Place not found.",
-                  "Lugar no encontrado."),
     "coord_bad": ("Koordinaten nicht erkannt",
                   "Coordinates not recognised",
                   "Coordenadas no reconocidas"),
@@ -321,7 +318,6 @@ T = {
     "lyr_contv": ("Konturwerte", "Contour values",
                   "Valores de contorno"),
     "lyr_peaks": ("Gipfel", "Peaks", "Picos"),
-    "scanpoint": ("Markierung", "Marker", "Marcador"),
     "gmaps": ("In Google Maps öffnen", "Open in Google Maps",
               "Abrir en Google Maps"),
     "fs": ("Vollbild", "Full screen", "Pantalla completa"),
@@ -486,6 +482,9 @@ def place_options(term):
     term = (term or "").strip()
     if len(term) < 3:
         return []
+    c = parse_coords(term)
+    if c:
+        return [("%.6f, %.6f" % c, (c[0], c[1], 16))]
     lang = (st.session_state.get("lang") or "DE").lower()
     try:
         hits = geocode(term, lang)
@@ -720,20 +719,20 @@ def contour_lines(G, bbox, levels):
     return out
 
 
-def value_at(G, bbox, la, lo):
+def inside(bbox, la, lo):
     W, S, E, N = bbox
-    if not (W <= lo <= E and S <= la <= N):
+    return W <= lo <= E and S <= la <= N
+
+
+def value_at(G, bbox, la, lo):
+    if not inside(bbox, la, lo):
         return None
+    W, S, E, N = bbox
     h, w = G.shape
     r = min(int((N - la) / (N - S) * h), h - 1)
     c = min(int((lo - W) / (E - W) * w), w - 1)
     v = G[r, c]
     return float(v) if np.isfinite(v) else None
-
-
-def inside(bbox, la, lo):
-    W, S, E, N = bbox
-    return W <= lo <= E and S <= la <= N
 
 
 def cmap(name):
@@ -830,7 +829,8 @@ def build_globe(center, zoom, raw, G, dem_s, objs, pal, cut, lo, hi,
             layers.append(pdk.Layer(
                 "ScatterplotLayer", pdf,
                 get_position=["lon", "lat", "z"], get_radius=6,
-                radius_units="pixels", get_fill_color=[255, 45, 85],
+                radius_units="pixels", radius_min_pixels=3,
+                radius_max_pixels=8, get_fill_color=[255, 45, 85],
                 get_line_color=[255, 255, 255], stroked=True,
                 line_width_min_pixels=1, pickable=True))
             layers.append(pdk.Layer(
@@ -1065,19 +1065,15 @@ DEFAULTS = dict(lat=47.5339, lon=7.7220, radius=350, profile="mix",
                 last_click=None, pending=None, focus=None,
                 view_center=[47.5339, 7.7220], view_zoom=15,
                 map_ver=0, fit_pending=False, last_place=None,
-                scan_now=False, view="map", view_prev="map",
-                lang_prev="DE")
+                upl_id=None, scan_now=False, view="map",
+                view_prev="map", lang_prev="DE")
 for key, val in DEFAULTS.items():
     if key not in st.session_state:
         st.session_state[key] = val
 if st.session_state.profile not in PROFILES:
     st.session_state.profile = "mix"
-if st.session_state.pending:
-    p = st.session_state.pending
-    st.session_state.pending = None
-    st.session_state.view_center = list(st.session_state.view_center)
-    st.session_state.lat = p[0]
-    st.session_state.lon = p[1]
+if st.session_state.palette not in PALETTES:
+    st.session_state.palette = "Viridis"
 
 
 def bump_map():
@@ -1093,12 +1089,20 @@ def move_marker(la, lo, recenter=False, zoom=16):
     if raw and raw.get("kind") == "sat":
         if not inside(raw["bbox"], la, lo):
             ss.raw = None
+            ss.focus = None
             ss.fit_pending = False
     if recenter:
         ss.view_center = [la, lo]
-        ss.view_zoom = zoom
+        ss.view_zoom = int(zoom)
         ss.focus = None
         bump_map()
+
+
+if st.session_state.pending:
+    pend = st.session_state.pending
+    st.session_state.pending = None
+    rc = len(pend) > 2 and bool(pend[2])
+    move_marker(pend[0], pend[1], rc, 16)
 
 
 def fix_lang():
@@ -1132,7 +1136,6 @@ def use_preset(name):
     st.session_state.radius = rad
     st.session_state.profile = prof
     st.session_state.gen_mode = "sat"
-    st.session_state.focus = None
     move_marker(la, lo, True, 16)
     st.session_state.scan_now = True
 
@@ -1150,6 +1153,7 @@ def clear_scan():
     st.session_state.raw = None
     st.session_state.focus = None
     st.session_state.fit_pending = False
+    bump_map()
 
 
 scan = False
@@ -1273,17 +1277,26 @@ if scan or ss.scan_now:
                 str(d_to), max_cloud, n_scenes)
             ss.raw = dict(kind="sat", bands=b, dem=dem, wc=wc,
                           scenes=sc, bbox=bbox, radius=radius)
+            ss.view_center = [lat, lon]
+            ss.view_zoom = int(zoom_for(lat, radius))
             ss.fit_pending = True
+            bump_map()
         except Exception as e:
             st.error("%s: %s" % (L("scan_fail"), tr_msg(e)))
 if mode == "pts" and upl is not None:
-    try:
-        pts = pd.read_csv(upl, sep=None, engine="python")
-        g, bbox = grid_points(pts)
-        ss.raw = dict(kind="pts", grid=g, bbox=bbox, scenes=None)
-        ss.fit_pending = True
-    except Exception as e:
-        st.error("%s: %s" % (L("csv_err"), tr_msg(e)))
+    fid = getattr(upl, "file_id", None) or (upl.name, upl.size)
+    if fid != ss.upl_id:
+        try:
+            pts = pd.read_csv(upl, sep=None, engine="python")
+            g, bbox = grid_points(pts)
+            ss.raw = dict(kind="pts", grid=g, bbox=bbox, scenes=None)
+            ss.upl_id = fid
+            W0, S0, E0, N0 = bbox
+            ss.view_center = [(S0 + N0) / 2, (W0 + E0) / 2]
+            ss.fit_pending = True
+            bump_map()
+        except Exception as e:
+            st.error("%s: %s" % (L("csv_err"), tr_msg(e)))
 
 raw = ss.raw
 G = None
@@ -1371,11 +1384,14 @@ elif view == "globe":
     if focus:
         center = list(focus)
         gz = 17.0
+    elif raw and raw["kind"] == "sat":
+        W, S, E, N = raw["bbox"]
+        center = [(S + N) / 2, (W + E) / 2]
+        gz = zoom_for(center[0], raw["radius"])
     elif raw:
         W, S, E, N = raw["bbox"]
         center = [(S + N) / 2, (W + E) / 2]
-        gz = zoom_for(center[0], raw["radius"]) if raw[
-            "kind"] == "sat" else 14.0
+        gz = 15.0
     else:
         center = [lat, lon]
         gz = float(ss.view_zoom)
@@ -1418,7 +1434,8 @@ else:
         fg_cont = folium.FeatureGroup(L("lyr_cont"))
         for lv, seg in lines:
             folium.PolyLine(seg[:, ::-1].tolist(), color="#e2f3ff",
-                            weight=1, opacity=0.75).add_to(fg_cont)
+                            weight=1, opacity=0.75,
+                            bubbling_mouse_events=False).add_to(fg_cont)
         fg_cont.add_to(m)
         fg_lbl = folium.FeatureGroup(L("lyr_contv"), show=False)
         best = {}
@@ -1444,6 +1461,7 @@ else:
                 [r["Lat"], r["Lon"]], radius=5, color="white",
                 weight=1, fill=True, fill_color="#ff2d55",
                 fill_opacity=1, tooltip=tip,
+                bubbling_mouse_events=False,
                 popup=folium.Popup(pop, max_width=240)).add_to(fg_pins)
             lbl = ("<div style='background:rgba(0,0,0,.75);color:#fff;"
                    "font:11px monospace;padding:1px 5px;"
@@ -1458,11 +1476,12 @@ else:
         W, S, E, N = raw["bbox"]
         folium.Circle([(S + N) / 2, (W + E) / 2],
                       radius=raw["radius"], color="#00e5ff",
-                      weight=1, fill=False,
-                      dash_array="6").add_to(m)
+                      weight=1, fill=False, dash_array="6",
+                      bubbling_mouse_events=True).add_to(m)
     elif raw is None and mode == "sat":
         folium.Circle([lat, lon], radius=radius, color="#00e5ff",
-                      weight=1, fill=False, dash_array="6").add_to(m)
+                      weight=1, fill=False, dash_array="6",
+                      bubbling_mouse_events=True).add_to(m)
     if bounds and ss.fit_pending and not focus:
         m.fit_bounds(bounds)
         ss.fit_pending = False
@@ -1477,7 +1496,7 @@ else:
     out = st_folium(m, height=max(420, vh - 110),
                     use_container_width=True,
                     returned_objects=["last_clicked", "center", "zoom"],
-                    key="map_%d" % ss.map_ver)
+                    key="map_%d_%d" % (ss.map_ver, vh))
     if out and out.get("last_clicked"):
         pt = (round(out["last_clicked"]["lat"], 6),
               round(out["last_clicked"]["lng"], 6))
